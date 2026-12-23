@@ -1,0 +1,469 @@
+pub mod world;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::Arc;
+use std::thread;
+
+use egui::ColorImage;
+use typst::diag::{Severity, SourceDiagnostic};
+use typst::utils::Scalar;
+use typst::{World, WorldExt};
+use typst_layout::PagedDocument;
+use typst_pdf::PdfOptions;
+use typst_render::RenderOptions;
+use typst_svg::SvgOptions;
+use typst_syntax::ast::Heading;
+use typst_syntax::{DiagSpanKind, SyntaxKind, SyntaxNode};
+
+use crate::storage::thumbs::write_thumbnail_png;
+use world::{SharedCompilerEnv, StudioWorld};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportFormat {
+    Pdf,
+    Png,
+    Svg,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiagnosticSeverity {
+    Error,
+    Warning,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypstDiagnostic {
+    pub severity: DiagnosticSeverity,
+    pub file: Option<String>,
+    pub line: Option<usize>,
+    pub column: Option<usize>,
+    pub message: String,
+    pub hints: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutlineItem {
+    pub level: usize,
+    pub title: String,
+    pub file: String,
+    pub line: usize,
+}
+
+pub enum WorkerRequest {
+    CompilePreview {
+        seq: u64,
+        root_dir: PathBuf,
+        main_file: String,
+        overrides: HashMap<String, String>,
+        pixel_per_pt: f32,
+        thumb_path: Option<PathBuf>,
+    },
+    Export {
+        root_dir: PathBuf,
+        main_file: String,
+        overrides: HashMap<String, String>,
+        format: ExportFormat,
+        output_path: PathBuf,
+        png_dpi: f32,
+    },
+}
+
+pub enum WorkerResponse {
+    FontsReady,
+    CompileReady {
+        seq: u64,
+        pages: Vec<ColorImage>,
+        diagnostics: Vec<TypstDiagnostic>,
+        outline: Vec<OutlineItem>,
+        elapsed_ms: u128,
+        thumb_updated: bool,
+    },
+    CompileFailed {
+        seq: u64,
+        diagnostics: Vec<TypstDiagnostic>,
+        outline: Vec<OutlineItem>,
+        elapsed_ms: u128,
+    },
+    ExportFinished {
+        ok: bool,
+        message: String,
+    },
+}
+
+pub struct TypstWorker {
+    pub tx: Sender<WorkerRequest>,
+    pub rx: Receiver<WorkerResponse>,
+}
+
+impl TypstWorker {
+    pub fn spawn(repaint_ctx: egui::Context) -> Self {
+        let (req_tx, req_rx) = mpsc::channel::<WorkerRequest>();
+        let (res_tx, res_rx) = mpsc::channel::<WorkerResponse>();
+
+        thread::Builder::new()
+            .name("typst-compiler-worker".to_string())
+            .spawn(move || {
+                let env = Arc::new(SharedCompilerEnv::build());
+                let _ = res_tx.send(WorkerResponse::FontsReady);
+                repaint_ctx.request_repaint();
+
+                while let Ok(mut req) = req_rx.recv() {
+                    // Si llegaron varias peticiones de compilación mientras compilábamos,
+                    // descartamos las intermedias y nos quedamos con la más reciente (sin perder Export).
+                    if matches!(req, WorkerRequest::CompilePreview { .. }) {
+                        let mut deferred_exports = Vec::new();
+                        while let Ok(next) = req_rx.try_recv() {
+                            match next {
+                                WorkerRequest::CompilePreview { .. } => {
+                                    req = next;
+                                }
+                                WorkerRequest::Export { .. } => {
+                                    deferred_exports.push(next);
+                                }
+                            }
+                        }
+                        handle_request(&env, req, &res_tx, &repaint_ctx);
+                        for exp in deferred_exports {
+                            handle_request(&env, exp, &res_tx, &repaint_ctx);
+                        }
+                    } else {
+                        handle_request(&env, req, &res_tx, &repaint_ctx);
+                    }
+                }
+            })
+            .expect("No se pudo iniciar el hilo del compilador Typst");
+
+        Self {
+            tx: req_tx,
+            rx: res_rx,
+        }
+    }
+}
+
+fn handle_request(
+    env: &Arc<SharedCompilerEnv>,
+    req: WorkerRequest,
+    res_tx: &Sender<WorkerResponse>,
+    repaint_ctx: &egui::Context,
+) {
+    match req {
+        WorkerRequest::CompilePreview {
+            seq,
+            root_dir,
+            main_file,
+            overrides,
+            pixel_per_pt,
+            thumb_path,
+        } => {
+            let started = std::time::Instant::now();
+            let world = match StudioWorld::new(Arc::clone(env), root_dir, &main_file, overrides) {
+                Ok(w) => w,
+                Err(msg) => {
+                    let _ = res_tx.send(WorkerResponse::CompileFailed {
+                        seq,
+                        diagnostics: vec![TypstDiagnostic {
+                            severity: DiagnosticSeverity::Error,
+                            file: Some(main_file),
+                            line: None,
+                            column: None,
+                            message: msg,
+                            hints: Vec::new(),
+                        }],
+                        outline: Vec::new(),
+                        elapsed_ms: started.elapsed().as_millis(),
+                    });
+                    repaint_ctx.request_repaint();
+                    return;
+                }
+            };
+
+            let outline = extract_outline_from_world(&world, &main_file);
+            let warned = typst::compile::<PagedDocument>(&world);
+            let mut diagnostics = Vec::new();
+            for w in &warned.warnings {
+                diagnostics.push(convert_diagnostic(&world, w));
+            }
+
+            match warned.output {
+                Ok(doc) => {
+                    let scale = Scalar::new(f64::from(pixel_per_pt.clamp(0.75, 3.0)));
+                    let opts = RenderOptions {
+                        pixel_per_pt: scale,
+                        render_bleed: false,
+                    };
+                    let mut pages = Vec::with_capacity(doc.pages().len());
+                    let mut thumb_updated = false;
+
+                    for (idx, page) in doc.pages().iter().enumerate() {
+                        let pixmap = typst_render::render(page, &opts);
+                        let size = [pixmap.width() as usize, pixmap.height() as usize];
+                        pages.push(ColorImage::from_rgba_premultiplied(size, pixmap.data()));
+
+                        if idx == 0 {
+                            if let Some(ref tp) = thumb_path {
+                                let thumb_opts = RenderOptions {
+                                    pixel_per_pt: Scalar::new(0.65),
+                                    render_bleed: false,
+                                };
+                                let thumb_pix = typst_render::render(page, &thumb_opts);
+                                if let Ok(png_bytes) = thumb_pix.encode_png() {
+                                    if write_thumbnail_png(tp, &png_bytes).is_ok() {
+                                        thumb_updated = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    let _ = res_tx.send(WorkerResponse::CompileReady {
+                        seq,
+                        pages,
+                        diagnostics,
+                        outline,
+                        elapsed_ms: started.elapsed().as_millis(),
+                        thumb_updated,
+                    });
+                }
+                Err(errors) => {
+                    for err in &errors {
+                        diagnostics.push(convert_diagnostic(&world, err));
+                    }
+                    let _ = res_tx.send(WorkerResponse::CompileFailed {
+                        seq,
+                        diagnostics,
+                        outline,
+                        elapsed_ms: started.elapsed().as_millis(),
+                    });
+                }
+            }
+            repaint_ctx.request_repaint();
+        }
+        WorkerRequest::Export {
+            root_dir,
+            main_file,
+            overrides,
+            format,
+            output_path,
+            png_dpi,
+        } => {
+            let result = run_export(env, root_dir, &main_file, overrides, format, &output_path, png_dpi);
+            let (ok, message) = match result {
+                Ok(msg) => (true, msg),
+                Err(err) => (false, err),
+            };
+            let _ = res_tx.send(WorkerResponse::ExportFinished { ok, message });
+            repaint_ctx.request_repaint();
+        }
+    }
+}
+
+fn run_export(
+    env: &Arc<SharedCompilerEnv>,
+    root_dir: PathBuf,
+    main_file: &str,
+    overrides: HashMap<String, String>,
+    format: ExportFormat,
+    output_path: &Path,
+    png_dpi: f32,
+) -> Result<String, String> {
+    let world = StudioWorld::new(Arc::clone(env), root_dir, main_file, overrides)?;
+    let warned = typst::compile::<PagedDocument>(&world);
+    let doc = warned.output.map_err(|errs| {
+        errs.first()
+            .map(|e| e.message.to_string())
+            .unwrap_or_else(|| "Error de compilación al exportar.".to_string())
+    })?;
+
+    if let Some(parent) = output_path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("No se pudo crear la carpeta destino: {e}"))?;
+    }
+
+    match format {
+        ExportFormat::Pdf => {
+            let bytes = typst_pdf::pdf(&doc, &PdfOptions::default()).map_err(|errs| {
+                errs.first()
+                    .map(|e| e.message.to_string())
+                    .unwrap_or_else(|| "Error al generar PDF.".to_string())
+            })?;
+            std::fs::write(output_path, bytes)
+                .map_err(|e| format!("No se pudo escribir el PDF: {e}"))?;
+            Ok(format!(
+                "PDF exportado ({} pág.): {}",
+                doc.pages().len(),
+                output_path.display()
+            ))
+        }
+        ExportFormat::Png => {
+            let ppi = (png_dpi.clamp(72.0, 600.0) / 72.0) as f64;
+            let opts = RenderOptions {
+                pixel_per_pt: Scalar::new(ppi),
+                render_bleed: false,
+            };
+            let pages = doc.pages();
+            if pages.len() <= 1 {
+                if let Some(page) = pages.first() {
+                    let pix = typst_render::render(page, &opts);
+                    let png = pix
+                        .encode_png()
+                        .map_err(|e| format!("Error al codificar PNG: {e}"))?;
+                    std::fs::write(output_path, png)
+                        .map_err(|e| format!("No se pudo escribir el PNG: {e}"))?;
+                }
+                Ok(format!("PNG exportado: {}", output_path.display()))
+            } else {
+                let stem = output_path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("documento");
+                let parent = output_path.parent().unwrap_or_else(|| Path::new("."));
+                for (i, page) in pages.iter().enumerate() {
+                    let pix = typst_render::render(page, &opts);
+                    let png = pix
+                        .encode_png()
+                        .map_err(|e| format!("Error al codificar PNG pág. {}: {e}", i + 1))?;
+                    let target = parent.join(format!("{stem}-{}.png", i + 1));
+                    std::fs::write(&target, png)
+                        .map_err(|e| format!("No se pudo escribir '{}': {e}", target.display()))?;
+                }
+                Ok(format!(
+                    "{} páginas PNG exportadas en {}",
+                    pages.len(),
+                    parent.display()
+                ))
+            }
+        }
+        ExportFormat::Svg => {
+            let opts = SvgOptions::default();
+            let pages = doc.pages();
+            if pages.len() <= 1 {
+                if let Some(page) = pages.first() {
+                    let svg = typst_svg::svg(page, &opts);
+                    std::fs::write(output_path, svg)
+                        .map_err(|e| format!("No se pudo escribir el SVG: {e}"))?;
+                }
+                Ok(format!("SVG exportado: {}", output_path.display()))
+            } else {
+                let stem = output_path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("documento");
+                let parent = output_path.parent().unwrap_or_else(|| Path::new("."));
+                for (i, page) in pages.iter().enumerate() {
+                    let svg = typst_svg::svg(page, &opts);
+                    let target = parent.join(format!("{stem}-{}.svg", i + 1));
+                    std::fs::write(&target, svg)
+                        .map_err(|e| format!("No se pudo escribir '{}': {e}", target.display()))?;
+                }
+                Ok(format!(
+                    "{} páginas SVG exportadas en {}",
+                    pages.len(),
+                    parent.display()
+                ))
+            }
+        }
+    }
+}
+
+fn convert_diagnostic(world: &StudioWorld, diag: &SourceDiagnostic) -> TypstDiagnostic {
+    let severity = match diag.severity {
+        Severity::Error => DiagnosticSeverity::Error,
+        Severity::Warning => DiagnosticSeverity::Warning,
+    };
+
+    let mut file = None;
+    let mut line = None;
+    let mut column = None;
+
+    let file_id = match diag.span.get() {
+        DiagSpanKind::Detached => None,
+        DiagSpanKind::Number { id, .. } | DiagSpanKind::Range { id, .. } => Some(id),
+    };
+
+    if let Some(fid) = file_id {
+        let rel = fid
+            .vpath()
+            .get_with_slash()
+            .trim_start_matches('/')
+            .to_string();
+        file = Some(rel);
+
+        if let (Ok(source), Some(range)) = (world.source(fid), world.range(diag.span)) {
+            if let Some((l, c)) = source.lines().byte_to_line_column(range.start) {
+                line = Some(l + 1);
+                column = Some(c + 1);
+            }
+        }
+    }
+
+    let hints = diag.hints.iter().map(|h| h.v.to_string()).collect();
+
+    TypstDiagnostic {
+        severity,
+        file,
+        line,
+        column,
+        message: diag.message.to_string(),
+        hints,
+    }
+}
+
+/// Extrae el esquema (Outline) desde el árbol sintáctico de Typst para el archivo principal.
+pub fn extract_outline_from_world(world: &StudioWorld, main_file: &str) -> Vec<OutlineItem> {
+    let Ok(source) = world.source(world.main()) else {
+        return Vec::new();
+    };
+    extract_outline_from_text(main_file, source.text())
+}
+
+pub fn extract_outline_from_text(file_rel: &str, text: &str) -> Vec<OutlineItem> {
+    let root = typst_syntax::parse(text);
+    let lines = typst_syntax::Lines::new(text);
+    let mut items = Vec::new();
+    collect_headings(&root, 0, text, file_rel, &lines, &mut items);
+    items
+}
+
+fn collect_headings(
+    node: &SyntaxNode,
+    offset: usize,
+    source_text: &str,
+    file_rel: &str,
+    lines: &typst_syntax::Lines<&str>,
+    out: &mut Vec<OutlineItem>,
+) {
+    if node.kind() == SyntaxKind::Heading {
+        if let Some(heading) = node.cast::<Heading>() {
+            let level = heading.depth().get();
+            let raw_slice = source_text
+                .get(offset..offset.saturating_add(node.len()))
+                .unwrap_or("");
+            let title = raw_slice
+                .trim_start_matches('=')
+                .trim()
+                .lines()
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let line = lines.byte_to_line(offset).map(|l| l + 1).unwrap_or(1);
+            if !title.is_empty() {
+                out.push(OutlineItem {
+                    level,
+                    title,
+                    file: file_rel.to_string(),
+                    line,
+                });
+            }
+        }
+        return;
+    }
+
+    let mut cur = offset;
+    for child in node.children() {
+        collect_headings(child, cur, source_text, file_rel, lines, out);
+        cur += child.len();
+    }
+}

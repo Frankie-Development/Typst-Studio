@@ -3,19 +3,27 @@ mod projects_modal;
 mod shell;
 mod workspace;
 
+use crate::compiler::{
+    OutlineItem, TypstDiagnostic, TypstWorker, WorkerRequest, WorkerResponse,
+};
 use crate::config::AppConfig;
 use crate::models::{Account, AccountIndex, ProjectMeta, TemplateMeta};
 use crate::storage::thumbs::ThumbnailCache;
 use crate::storage::WorkspaceStore;
 use crate::APP_TITLE;
 use eframe::egui;
-use egui::{Margin, Stroke, Vec2};
+use egui::{ColorImage, Margin, Stroke, TextureHandle, TextureOptions, Vec2};
 use projects_modal::ProjectsModalState;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 use studio_ui::{
     apply_egui_visuals, apply_win32_dwm_to_title, handle_window_resize_edges, render_toast_overlay,
     set_window_chrome_style, setup_fonts, sync_ui_visuals, OptionsWindowState, SidebarState,
-    ThemePalette, ToastState,
+    ThemePalette, ToastKind, ToastState,
 };
+
+const COMPILE_DEBOUNCE_MS: u64 = 180;
+const AUTOSAVE_DEBOUNCE_MS: u64 = 900;
 
 /// Los 4 modos exclusivos del sidebar lateral (panel izquierdo intercambiable).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -45,7 +53,23 @@ pub struct TypstStudioApp {
     pub(crate) templates: Vec<TemplateMeta>,
     pub(crate) active_project_id: Option<String>,
     pub(crate) active_file_content: String,
+    pub(crate) active_file_dirty: bool,
+    pub(crate) last_edit_at: Option<Instant>,
     pub(crate) thumb_cache: ThumbnailCache,
+
+    // Motor embebido Typst (Fase 4)
+    pub(crate) compiler_worker: TypstWorker,
+    pub(crate) compiler_fonts_ready: bool,
+    pub(crate) compile_seq: u64,
+    pub(crate) pending_compile_at: Option<Instant>,
+    pub(crate) preview_compiling: bool,
+    pub(crate) preview_has_errors: bool,
+    pub(crate) last_compile_ms: u128,
+    pub(crate) preview_textures: Vec<TextureHandle>,
+    pub(crate) preview_dark_textures: Vec<TextureHandle>,
+    pub(crate) diagnostics: Vec<TypstDiagnostic>,
+    pub(crate) outline_items: Vec<OutlineItem>,
+    pub(crate) exporting: bool,
 
     pub(crate) active_mode: WorkspaceMode,
     pub(crate) sidebar: SidebarState,
@@ -71,6 +95,8 @@ impl TypstStudioApp {
         let mut config = AppConfig::load();
         let pal = ThemePalette::from_theme_settings(&config.theme);
         apply_egui_visuals(&cc.egui_ctx, &pal);
+
+        let compiler_worker = TypstWorker::spawn(cc.egui_ctx.clone());
 
         let store = WorkspaceStore::default_location();
         let _ = store.ensure_initialized();
@@ -113,6 +139,7 @@ impl TypstStudioApp {
             };
 
         let open_projects_on_start = active_project_id.is_none();
+        let pending_compile_at = active_project_id.as_ref().map(|_| Instant::now());
 
         config.last_account_id = if active_account_id.is_empty() {
             None
@@ -134,7 +161,21 @@ impl TypstStudioApp {
             templates,
             active_project_id,
             active_file_content,
+            active_file_dirty: false,
+            last_edit_at: None,
             thumb_cache: ThumbnailCache::default(),
+            compiler_worker,
+            compiler_fonts_ready: false,
+            compile_seq: 0,
+            pending_compile_at,
+            preview_compiling: false,
+            preview_has_errors: false,
+            last_compile_ms: 0,
+            preview_textures: Vec::new(),
+            preview_dark_textures: Vec::new(),
+            diagnostics: Vec::new(),
+            outline_items: Vec::new(),
+            exporting: false,
             active_mode: WorkspaceMode::Editor,
             sidebar: SidebarState::default(),
             options_win: OptionsWindowState::with_sidebar_compact(options_sidebar_compact),
@@ -170,6 +211,7 @@ impl TypstStudioApp {
     }
 
     pub(crate) fn open_project(&mut self, project_id: &str) {
+        self.save_active_file(false);
         if let Some(proj) = self
             .account_index
             .projects
@@ -185,9 +227,229 @@ impl TypstStudioApp {
             self.active_project_name = proj.name;
             self.active_file_name = proj.main_file;
             self.active_file_content = text;
+            self.active_file_dirty = false;
+            self.last_edit_at = None;
+            self.preview_textures.clear();
+            self.preview_dark_textures.clear();
+            self.diagnostics.clear();
+            self.outline_items.clear();
+            self.issues_count = 0;
+            self.preview_has_errors = false;
+
             self.config.last_account_id = Some(self.active_account_id.clone());
             self.config.last_project_id = Some(proj.id);
             self.config.save();
+
+            self.schedule_compile(true);
+        }
+    }
+
+    pub(crate) fn current_project_main_file(&self) -> String {
+        self.active_project_id
+            .as_deref()
+            .and_then(|pid| self.account_index.projects.iter().find(|p| p.id == pid))
+            .map(|p| p.main_file.clone())
+            .filter(|m| !m.trim().is_empty())
+            .unwrap_or_else(|| self.active_file_name.clone())
+    }
+
+    pub(crate) fn current_compiler_overrides(&self) -> HashMap<String, String> {
+        let mut map = HashMap::new();
+        if !self.active_file_name.trim().is_empty() {
+            map.insert(
+                self.active_file_name.clone(),
+                self.active_file_content.clone(),
+            );
+        }
+        map
+    }
+
+    pub(crate) fn schedule_compile(&mut self, immediate: bool) {
+        if self.active_project_id.is_none() {
+            return;
+        }
+        let target = if immediate {
+            Instant::now()
+        } else {
+            Instant::now() + Duration::from_millis(COMPILE_DEBOUNCE_MS)
+        };
+        self.pending_compile_at = Some(target);
+    }
+
+    pub(crate) fn mark_active_file_modified(&mut self) {
+        self.active_file_dirty = true;
+        self.last_edit_at = Some(Instant::now());
+        self.schedule_compile(false);
+    }
+
+    pub(crate) fn save_active_file(&mut self, show_toast: bool) {
+        if !self.active_file_dirty {
+            return;
+        }
+        let Some(ref proj_id) = self.active_project_id else {
+            return;
+        };
+        match self.store.write_project_file_text(
+            &self.active_account_id,
+            proj_id,
+            &self.active_file_name,
+            &self.active_file_content,
+        ) {
+            Ok(()) => {
+                self.active_file_dirty = false;
+                self.last_edit_at = None;
+                if show_toast {
+                    self.toast.show(
+                        format!("Guardado: {}", self.active_file_name),
+                        ToastKind::Success,
+                    );
+                }
+            }
+            Err(e) => {
+                if show_toast {
+                    self.toast.show(e.to_string(), ToastKind::Error);
+                }
+            }
+        }
+    }
+
+    fn dispatch_compile_now(&mut self) {
+        let Some(ref proj_id) = self.active_project_id else {
+            return;
+        };
+        self.compile_seq = self.compile_seq.wrapping_add(1);
+        self.preview_compiling = true;
+        let root_dir = self
+            .store
+            .project_files_dir(&self.active_account_id, proj_id);
+        let thumb_path = Some(
+            self.store
+                .project_thumb_path(&self.active_account_id, proj_id),
+        );
+        let main_file = self.current_project_main_file();
+        let overrides = self.current_compiler_overrides();
+
+        let _ = self
+            .compiler_worker
+            .tx
+            .send(WorkerRequest::CompilePreview {
+                seq: self.compile_seq,
+                root_dir,
+                main_file,
+                overrides,
+                pixel_per_pt: 2.0,
+                thumb_path,
+            });
+    }
+
+    fn poll_compiler(&mut self, ctx: &egui::Context) {
+        // Autoguardado discreto tras pausar escritura
+        if self.active_file_dirty {
+            if let Some(edited) = self.last_edit_at {
+                let elapsed = edited.elapsed();
+                if elapsed >= Duration::from_millis(AUTOSAVE_DEBOUNCE_MS) {
+                    self.save_active_file(false);
+                } else {
+                    ctx.request_repaint_after(
+                        Duration::from_millis(AUTOSAVE_DEBOUNCE_MS) - elapsed,
+                    );
+                }
+            }
+        }
+
+        // Despacho de compilación con debounce una vez listas las fuentes
+        if let Some(when) = self.pending_compile_at {
+            if self.compiler_fonts_ready {
+                let now = Instant::now();
+                if now >= when {
+                    self.pending_compile_at = None;
+                    self.dispatch_compile_now();
+                } else {
+                    ctx.request_repaint_after(when - now);
+                }
+            }
+        }
+
+        // Respuestas del hilo TypstWorker
+        while let Ok(resp) = self.compiler_worker.rx.try_recv() {
+            match resp {
+                WorkerResponse::FontsReady => {
+                    self.compiler_fonts_ready = true;
+                    if self.active_project_id.is_some() {
+                        self.pending_compile_at = None;
+                        self.dispatch_compile_now();
+                    }
+                }
+                WorkerResponse::CompileReady {
+                    seq,
+                    pages,
+                    diagnostics,
+                    outline,
+                    elapsed_ms,
+                    thumb_updated,
+                } => {
+                    if seq < self.compile_seq {
+                        continue;
+                    }
+                    self.preview_compiling = false;
+                    self.preview_has_errors = false;
+                    self.last_compile_ms = elapsed_ms;
+                    self.issues_count = diagnostics.len();
+                    self.diagnostics = diagnostics;
+                    self.outline_items = outline;
+
+                    let mut light_tex = Vec::with_capacity(pages.len());
+                    let mut dark_tex = Vec::with_capacity(pages.len());
+                    for (idx, img) in pages.into_iter().enumerate() {
+                        let dark_img = invert_page_for_dark_mode(&img);
+                        light_tex.push(ctx.load_texture(
+                            format!("typst_page_light_{seq}_{idx}"),
+                            img,
+                            TextureOptions::LINEAR,
+                        ));
+                        dark_tex.push(ctx.load_texture(
+                            format!("typst_page_dark_{seq}_{idx}"),
+                            dark_img,
+                            TextureOptions::LINEAR,
+                        ));
+                    }
+                    self.preview_textures = light_tex;
+                    self.preview_dark_textures = dark_tex;
+
+                    if thumb_updated {
+                        if let Some(ref pid) = self.active_project_id {
+                            self.thumb_cache.invalidate(pid);
+                        }
+                    }
+                }
+                WorkerResponse::CompileFailed {
+                    seq,
+                    diagnostics,
+                    outline,
+                    elapsed_ms,
+                } => {
+                    if seq < self.compile_seq {
+                        continue;
+                    }
+                    self.preview_compiling = false;
+                    self.preview_has_errors = true;
+                    self.last_compile_ms = elapsed_ms;
+                    self.issues_count = diagnostics.len();
+                    self.diagnostics = diagnostics;
+                    self.outline_items = outline;
+                }
+                WorkerResponse::ExportFinished { ok, message } => {
+                    self.exporting = false;
+                    self.toast.show(
+                        message,
+                        if ok {
+                            ToastKind::Success
+                        } else {
+                            ToastKind::Error
+                        },
+                    );
+                }
+            }
         }
     }
 
@@ -206,11 +468,19 @@ impl eframe::App for TypstStudioApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.save_active_file(false);
         self.config.save();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.poll_compiler(&ctx);
+
+        // Atajo global Ctrl+S para guardar archivo activo
+        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::S)) {
+            self.save_active_file(true);
+        }
+
         self.config.window.capture_from_ctx(&ctx);
         set_window_chrome_style(&ctx, self.config.chrome_style);
         let pal = ThemePalette::from_theme_settings(&self.config.theme);
@@ -246,4 +516,25 @@ impl eframe::App for TypstStudioApp {
 
         self.render_secondary_windows(&ctx, &pal);
     }
+}
+
+/// Genera una versión de página oscura legible invirtiendo la luminancia suavemente
+/// para previsualización cómoda de noche sin alterar el archivo exportado.
+fn invert_page_for_dark_mode(src: &ColorImage) -> ColorImage {
+    let pixels = src.pixels();
+    let mut bytes = Vec::with_capacity(pixels.len() * 4);
+    for &c in pixels {
+        let [r, g, b, a] = c.to_array();
+        if a == 0 {
+            bytes.extend_from_slice(&[r, g, b, a]);
+            continue;
+        }
+        // Mapeo suave de blanco (255) -> gris grafito oscuro (26) y negro (0) -> casi blanco (236)
+        let inv = |v: u8| -> u8 {
+            let f = 1.0 - (f32::from(v) / 255.0);
+            (26.0 + f * 210.0).round().clamp(0.0, 255.0) as u8
+        };
+        bytes.extend_from_slice(&[inv(r), inv(g), inv(b), a]);
+    }
+    ColorImage::from_rgba_premultiplied(src.resolution(), &bytes)
 }

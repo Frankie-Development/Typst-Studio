@@ -1,12 +1,15 @@
+mod preview;
+
 use super::{TypstStudioApp, WorkspaceMode};
 use eframe::egui;
-use egui::{Align, CornerRadius, CursorIcon, Layout, Margin, RichText, Sense, Stroke, Vec2};
+use egui::{
+    Align, CornerRadius, CursorIcon, FontId, Layout, Margin, RichText, ScrollArea, Sense, Stroke,
+    Vec2,
+};
 use studio_ui::{
     semibold,
-    widgets::{
-        icon_btn, paint_divider, paint_status_badge, small_accent_icon_btn, small_secondary_btn,
-    },
-    Icon, StudioLang, ThemePalette, ToastKind,
+    widgets::{icon_btn, paint_divider},
+    Icon, StudioLang, ThemePalette,
 };
 
 impl TypstStudioApp {
@@ -88,8 +91,9 @@ impl TypstStudioApp {
                 match self.active_mode {
                     WorkspaceMode::Editor => {
                         ui.horizontal(|ui| {
+                            let dirty_mark = if self.active_file_dirty { " •" } else { "" };
                             ui.label(
-                                RichText::new(&self.active_file_name)
+                                RichText::new(format!("{}{dirty_mark}", self.active_file_name))
                                     .font(semibold(13.5))
                                     .color(pal.on_surface),
                             );
@@ -102,20 +106,58 @@ impl TypstStudioApp {
                             });
                         });
                         paint_divider(ui, pal);
-                        self.render_placeholder_body(
-                            ui,
-                            pal,
-                            if is_es {
-                                "Editor de código Typst (Fase 5)"
-                            } else {
-                                "Typst Code Editor (Phase 5)"
-                            },
-                            if is_es {
-                                "Visor de código con numeración de líneas, resaltado de sintaxis Typst y barra rápida de formato."
-                            } else {
-                                "Code editor with line numbers, Typst syntax highlighting and quick formatting toolbar."
-                            },
-                        );
+
+                        if self.active_project_id.is_none() {
+                            self.render_placeholder_body(
+                                ui,
+                                pal,
+                                if is_es {
+                                    "Abre o crea un proyecto"
+                                } else {
+                                    "Open or create a project"
+                                },
+                                if is_es {
+                                    "Selecciona un proyecto en el gestor para comenzar a editar código Typst en tiempo real."
+                                } else {
+                                    "Pick a project in the manager to start editing Typst code in real time."
+                                },
+                            );
+                        } else {
+                            let avail = ui.available_size();
+                            egui::Frame::new()
+                                .fill(pal.surface)
+                                .stroke(Stroke::new(1.0, pal.outline))
+                                .corner_radius(CornerRadius::same(8))
+                                .inner_margin(Margin::same(8))
+                                .show(ui, |ui| {
+                                    let inner_w = (avail.x - 16.0).max(160.0);
+                                    let inner_h = (avail.y - 16.0).max(120.0);
+                                    ui.set_min_size(Vec2::new(inner_w, inner_h));
+                                    ui.set_max_size(Vec2::new(inner_w, inner_h));
+
+                                    ScrollArea::vertical()
+                                        .id_salt("typst_editor_scroll")
+                                        .auto_shrink([false, false])
+                                        .show(ui, |ui| {
+                                            let resp = ui.add_sized(
+                                                Vec2::new(
+                                                    (inner_w - 8.0).max(120.0),
+                                                    inner_h,
+                                                ),
+                                                egui::TextEdit::multiline(
+                                                    &mut self.active_file_content,
+                                                )
+                                                .font(FontId::monospace(13.0))
+                                                .code_editor()
+                                                .frame(egui::Frame::NONE)
+                                                .lock_focus(true),
+                                            );
+                                            if resp.changed() {
+                                                self.mark_active_file_modified();
+                                            }
+                                        });
+                                });
+                        }
                     }
                     WorkspaceMode::Files => {
                         ui.horizontal(|ui| {
@@ -157,7 +199,11 @@ impl TypstStudioApp {
                                     ui,
                                     pal,
                                     Icon::LayoutGrid,
-                                    if is_es { "Vista en cuadrícula" } else { "Grid view" },
+                                    if is_es {
+                                        "Vista en cuadrícula"
+                                    } else {
+                                        "Grid view"
+                                    },
                                     self.files_grid_view,
                                 )
                                 .clicked()
@@ -204,6 +250,17 @@ impl TypstStudioApp {
                             .color(pal.on_surface),
                         );
                         paint_divider(ui, pal);
+                        let outline_desc = if is_es {
+                            format!(
+                                "{} encabezado(s) detectado(s). La navegación con salto de línea se integra en la Fase 5.",
+                                self.outline_items.len()
+                            )
+                        } else {
+                            format!(
+                                "{} heading(s) detected. Jump-to-line navigation arrives in Phase 5.",
+                                self.outline_items.len()
+                            )
+                        };
                         self.render_placeholder_body(
                             ui,
                             pal,
@@ -212,11 +269,7 @@ impl TypstStudioApp {
                             } else {
                                 "Outline (Phase 5)"
                             },
-                            if is_es {
-                                "Árbol jerárquico de encabezados del documento con salto directo a la línea en el editor."
-                            } else {
-                                "Hierarchical heading tree with direct jump to the editor line."
-                            },
+                            &outline_desc,
                         );
                     }
                     WorkspaceMode::Issues => {
@@ -230,6 +283,17 @@ impl TypstStudioApp {
                             .color(pal.on_surface),
                         );
                         paint_divider(ui, pal);
+                        let issues_desc = if is_es {
+                            format!(
+                                "{} problema(s) / advertencia(s) detectado(s). El panel interactivo completo se integra en la Fase 5.",
+                                self.diagnostics.len()
+                            )
+                        } else {
+                            format!(
+                                "{} issue(s) / warning(s) detected. Full interactive panel arrives in Phase 5.",
+                                self.diagnostics.len()
+                            )
+                        };
                         self.render_placeholder_body(
                             ui,
                             pal,
@@ -238,136 +302,10 @@ impl TypstStudioApp {
                             } else {
                                 "Typst Diagnostics (Phase 5)"
                             },
-                            if is_es {
-                                "Errores, advertencias y sugerencias del compilador con enlace directo al archivo y línea."
-                            } else {
-                                "Compiler errors, warnings and hints with direct jump to file and line."
-                            },
+                            &issues_desc,
                         );
                     }
                 }
-            });
-    }
-
-    fn render_preview_panel(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, w: f32, h: f32) {
-        let is_es = self.config.lang == StudioLang::Es;
-        egui::Frame::new()
-            .fill(pal.surface_card)
-            .stroke(Stroke::new(1.0, pal.outline))
-            .corner_radius(CornerRadius::same(10))
-            .inner_margin(Margin::same(12))
-            .show(ui, |ui| {
-                ui.set_min_size(Vec2::new((w - 24.0).max(200.0), (h - 24.0).max(200.0)));
-                ui.set_max_size(Vec2::new((w - 24.0).max(200.0), (h - 24.0).max(200.0)));
-                ui.spacing_mut().item_spacing.y = 8.0;
-
-                // Barra de herramientas de la vista previa (referencia RenderCV Studio)
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-
-                    if icon_btn(
-                        ui,
-                        pal,
-                        Icon::Minus,
-                        if is_es { "Alejar" } else { "Zoom out" },
-                        false,
-                    )
-                    .clicked()
-                    {
-                        self.preview_fit_width = false;
-                        self.preview_zoom = (self.preview_zoom - 0.15).clamp(0.25, 4.0);
-                    }
-
-                    let zoom_lbl = if self.preview_fit_width {
-                        if is_es {
-                            "Ajustar".to_string()
-                        } else {
-                            "Fit".to_string()
-                        }
-                    } else {
-                        format!("{}%", (self.preview_zoom * 100.0).round() as i32)
-                    };
-                    if small_secondary_btn(ui, pal, &zoom_lbl, 64.0, 28.0) {
-                        self.preview_fit_width = !self.preview_fit_width;
-                        self.preview_zoom = 1.0;
-                    }
-
-                    if icon_btn(
-                        ui,
-                        pal,
-                        Icon::Plus,
-                        if is_es { "Acercar" } else { "Zoom in" },
-                        false,
-                    )
-                    .clicked()
-                    {
-                        self.preview_fit_width = false;
-                        self.preview_zoom = (self.preview_zoom + 0.15).clamp(0.25, 4.0);
-                    }
-
-                    let dark_tip = if is_es {
-                        "Invertir página en modo oscuro"
-                    } else {
-                        "Toggle dark page preview"
-                    };
-                    if icon_btn(
-                        ui,
-                        pal,
-                        Icon::Moon,
-                        dark_tip,
-                        self.config.preview_dark_page,
-                    )
-                    .clicked()
-                    {
-                        self.config.preview_dark_page = !self.config.preview_dark_page;
-                        self.config.save();
-                    }
-
-                    ui.add_space(4.0);
-                    paint_status_badge(
-                        ui,
-                        if is_es { "Listo" } else { "Ready" },
-                        false,
-                        pal,
-                    );
-
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if small_accent_icon_btn(
-                            ui,
-                            pal,
-                            Icon::Download,
-                            if is_es { "Exportar" } else { "Export" },
-                            96.0,
-                            28.0,
-                        ) {
-                            self.toast.show(
-                                if is_es {
-                                    "La exportación se habilitará en la Fase 4"
-                                } else {
-                                    "Export will be enabled in Phase 4"
-                                },
-                                ToastKind::Info,
-                            );
-                        }
-                    });
-                });
-
-                paint_divider(ui, pal);
-
-                self.render_placeholder_body(
-                    ui,
-                    pal,
-                    if is_es {
-                        "Vista previa en tiempo real (Fase 4)"
-                    } else {
-                        "Real-time Preview (Phase 4)"
-                    },
-                    if is_es {
-                        "Renderizado vectorial continuo de Typst. Este panel permanece fijo al cambiar entre Editor, Archivos, Esquema y Problemas."
-                    } else {
-                        "Continuous vector rendering from Typst. This panel stays fixed while switching between Editor, Files, Outline and Issues."
-                    },
-                );
             });
     }
 
@@ -385,7 +323,10 @@ impl TypstStudioApp {
             .corner_radius(CornerRadius::same(8))
             .inner_margin(Margin::same(16))
             .show(ui, |ui| {
-                ui.set_min_size(Vec2::new((avail.x - 32.0).max(160.0), (avail.y - 32.0).max(120.0)));
+                ui.set_min_size(Vec2::new(
+                    (avail.x - 32.0).max(160.0),
+                    (avail.y - 32.0).max(120.0),
+                ));
                 ui.centered_and_justified(|ui| {
                     ui.vertical_centered(|ui| {
                         ui.label(
