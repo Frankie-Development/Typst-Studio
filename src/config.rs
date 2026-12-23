@@ -50,11 +50,15 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
-    pub fn config_path() -> PathBuf {
+    pub fn base_dir() -> PathBuf {
         std::env::current_exe()
             .ok()
-            .and_then(|p| p.parent().map(|d| d.join("config.json")))
-            .unwrap_or_else(|| PathBuf::from("config.json"))
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+
+    pub fn config_path() -> PathBuf {
+        Self::base_dir().join("config.json")
     }
 
     pub fn load() -> Self {
