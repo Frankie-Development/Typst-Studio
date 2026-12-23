@@ -1,15 +1,19 @@
 mod options;
+mod projects_modal;
 mod shell;
 mod workspace;
 
 use crate::config::AppConfig;
+use crate::models::{Account, AccountIndex, ProjectMeta, TemplateMeta};
+use crate::storage::thumbs::ThumbnailCache;
+use crate::storage::WorkspaceStore;
 use crate::APP_TITLE;
 use eframe::egui;
 use egui::{Margin, Stroke, Vec2};
+use projects_modal::ProjectsModalState;
 use studio_ui::{
-    apply_egui_visuals, apply_win32_dwm_to_title, handle_window_resize_edges,
-    render_centered_modal, render_toast_overlay, semibold, set_window_chrome_style, setup_fonts,
-    sync_ui_visuals, widgets::small_secondary_btn, Icon, OptionsWindowState, SidebarState,
+    apply_egui_visuals, apply_win32_dwm_to_title, handle_window_resize_edges, render_toast_overlay,
+    set_window_chrome_style, setup_fonts, sync_ui_visuals, OptionsWindowState, SidebarState,
     ThemePalette, ToastState,
 };
 
@@ -33,14 +37,25 @@ pub struct TypstStudioApp {
     last_palette: Option<ThemePalette>,
     last_dwm_key: Option<(bool, egui::Color32, egui::Color32)>,
 
+    // Almacenamiento y estado de cuentas/proyectos/plantillas
+    pub(crate) store: WorkspaceStore,
+    pub(crate) accounts: Vec<Account>,
+    pub(crate) active_account_id: String,
+    pub(crate) account_index: AccountIndex,
+    pub(crate) templates: Vec<TemplateMeta>,
+    pub(crate) active_project_id: Option<String>,
+    pub(crate) active_file_content: String,
+    pub(crate) thumb_cache: ThumbnailCache,
+
     pub(crate) active_mode: WorkspaceMode,
     pub(crate) sidebar: SidebarState,
     pub(crate) options_win: OptionsWindowState,
     pub(crate) options_tab: OptionsTab,
     pub(crate) projects_modal_open: bool,
+    pub(crate) projects_modal: ProjectsModalState,
     pub(crate) toast: ToastState,
 
-    // Estado base del workspace (se ampliará en las siguientes fases)
+    // Estado base del workspace
     pub(crate) active_project_name: String,
     pub(crate) active_file_name: String,
     pub(crate) preview_fit_width: bool,
@@ -53,9 +68,58 @@ pub struct TypstStudioApp {
 impl TypstStudioApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         setup_fonts(&cc.egui_ctx);
-        let config = AppConfig::load();
+        let mut config = AppConfig::load();
         let pal = ThemePalette::from_theme_settings(&config.theme);
         apply_egui_visuals(&cc.egui_ctx, &pal);
+
+        let store = WorkspaceStore::default_location();
+        let _ = store.ensure_initialized();
+        let accounts = store.load_accounts();
+        let active_account_id = config
+            .last_account_id
+            .as_ref()
+            .filter(|id| accounts.iter().any(|a| &a.id == *id))
+            .cloned()
+            .or_else(|| accounts.first().map(|a| a.id.clone()))
+            .unwrap_or_default();
+
+        let account_index = if active_account_id.is_empty() {
+            AccountIndex::default()
+        } else {
+            store.load_account_index(&active_account_id)
+        };
+        let templates = store.load_templates();
+
+        let initial_project: Option<ProjectMeta> = config
+            .last_project_id
+            .as_ref()
+            .and_then(|pid| account_index.projects.iter().find(|p| &p.id == pid))
+            .or_else(|| account_index.projects.first())
+            .cloned();
+
+        let (active_project_id, active_project_name, active_file_name, active_file_content) =
+            if let Some(proj) = initial_project {
+                let text = store
+                    .read_project_file_text(&active_account_id, &proj.id, &proj.main_file)
+                    .unwrap_or_default();
+                (Some(proj.id), proj.name, proj.main_file, text)
+            } else {
+                (
+                    None,
+                    "Sin proyecto".to_string(),
+                    "main.typ".to_string(),
+                    String::new(),
+                )
+            };
+
+        let open_projects_on_start = active_project_id.is_none();
+
+        config.last_account_id = if active_account_id.is_empty() {
+            None
+        } else {
+            Some(active_account_id.clone())
+        };
+        config.last_project_id = active_project_id.clone();
 
         let options_sidebar_compact = config.options_sidebar_compact;
 
@@ -63,14 +127,23 @@ impl TypstStudioApp {
             config,
             last_palette: Some(pal),
             last_dwm_key: None,
+            store,
+            accounts,
+            active_account_id,
+            account_index,
+            templates,
+            active_project_id,
+            active_file_content,
+            thumb_cache: ThumbnailCache::default(),
             active_mode: WorkspaceMode::Editor,
             sidebar: SidebarState::default(),
             options_win: OptionsWindowState::with_sidebar_compact(options_sidebar_compact),
             options_tab: OptionsTab::Appearance,
-            projects_modal_open: false,
+            projects_modal_open: open_projects_on_start,
+            projects_modal: ProjectsModalState::default(),
             toast: ToastState::default(),
-            active_project_name: "Sin proyecto".to_string(),
-            active_file_name: "main.typ".to_string(),
+            active_project_name,
+            active_file_name,
             preview_fit_width: true,
             preview_zoom: 1.0,
             files_show_tree: true,
@@ -79,44 +152,48 @@ impl TypstStudioApp {
         }
     }
 
+    pub(crate) fn reload_workspace_data(&mut self) {
+        self.accounts = self.store.load_accounts();
+        if !self.accounts.iter().any(|a| a.id == self.active_account_id) {
+            self.active_account_id = self
+                .accounts
+                .first()
+                .map(|a| a.id.clone())
+                .unwrap_or_default();
+        }
+        self.account_index = if self.active_account_id.is_empty() {
+            AccountIndex::default()
+        } else {
+            self.store.load_account_index(&self.active_account_id)
+        };
+        self.templates = self.store.load_templates();
+    }
+
+    pub(crate) fn open_project(&mut self, project_id: &str) {
+        if let Some(proj) = self
+            .account_index
+            .projects
+            .iter()
+            .find(|p| p.id == project_id)
+            .cloned()
+        {
+            let text = self
+                .store
+                .read_project_file_text(&self.active_account_id, &proj.id, &proj.main_file)
+                .unwrap_or_default();
+            self.active_project_id = Some(proj.id.clone());
+            self.active_project_name = proj.name;
+            self.active_file_name = proj.main_file;
+            self.active_file_content = text;
+            self.config.last_account_id = Some(self.active_account_id.clone());
+            self.config.last_project_id = Some(proj.id);
+            self.config.save();
+        }
+    }
+
     fn render_secondary_windows(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         self.render_options_window(ctx, pal);
-
-        if self.projects_modal_open {
-            let mut close_it = false;
-            let close_hdr = render_centered_modal(
-                ctx,
-                pal,
-                "projects_modal_placeholder",
-                "Proyectos y Documentos",
-                Icon::FolderOpen,
-                720.0,
-                |ui| {
-                    ui.label(
-                        egui::RichText::new("Modal de Proyectos (Fase 3)")
-                            .font(semibold(14.0))
-                            .color(pal.on_surface),
-                    );
-                    ui.add_space(6.0);
-                    ui.label(
-                        egui::RichText::new(
-                            "Aquí vivirá el modal de dos columnas (Usuarios/Teams a la izquierda, carpetas y documentos a la derecha) con transición swipe para creación y plantillas.",
-                        )
-                        .size(12.5)
-                        .color(pal.on_surface_muted),
-                    );
-                    ui.add_space(12.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if small_secondary_btn(ui, pal, "Cerrar", 84.0, 30.0) {
-                            close_it = true;
-                        }
-                    });
-                },
-            );
-            if close_hdr || close_it {
-                self.projects_modal_open = false;
-            }
-        }
+        self.render_projects_modal(ctx, pal);
     }
 }
 
