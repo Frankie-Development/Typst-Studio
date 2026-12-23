@@ -1,0 +1,7 @@
+/target
+config.json
+*.log
+images/
+*.af
+*.aftemplate
+workspace_data/

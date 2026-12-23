@@ -1,0 +1,76 @@
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use studio_ui::{
+    SidebarOverflowMode, StudioLang, ThemeSettings, WindowChromeStyle, WindowPlacement,
+};
+
+fn default_split_ratio() -> f32 {
+    0.50
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AppConfig {
+    #[serde(default)]
+    pub theme: ThemeSettings,
+    #[serde(default = "StudioLang::from_system")]
+    pub lang: StudioLang,
+    #[serde(default)]
+    pub chrome_style: WindowChromeStyle,
+    #[serde(default)]
+    pub sidebar_overflow_mode: SidebarOverflowMode,
+    #[serde(default)]
+    pub options_sidebar_compact: bool,
+    #[serde(default)]
+    pub window: WindowPlacement,
+    #[serde(default = "default_split_ratio")]
+    pub split_ratio: f32,
+    #[serde(default)]
+    pub preview_dark_page: bool,
+    #[serde(default)]
+    pub last_account_id: Option<String>,
+    #[serde(default)]
+    pub last_project_id: Option<String>,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            theme: ThemeSettings::default(),
+            lang: StudioLang::from_system(),
+            chrome_style: WindowChromeStyle::Auto,
+            sidebar_overflow_mode: SidebarOverflowMode::Chevrons,
+            options_sidebar_compact: false,
+            window: WindowPlacement::default(),
+            split_ratio: default_split_ratio(),
+            preview_dark_page: false,
+            last_account_id: None,
+            last_project_id: None,
+        }
+    }
+}
+
+impl AppConfig {
+    pub fn config_path() -> PathBuf {
+        std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join("config.json")))
+            .unwrap_or_else(|| PathBuf::from("config.json"))
+    }
+
+    pub fn load() -> Self {
+        let path = Self::config_path();
+        if let Ok(raw) = std::fs::read_to_string(&path) {
+            if let Ok(cfg) = serde_json::from_str::<Self>(&raw) {
+                return cfg;
+            }
+        }
+        Self::default()
+    }
+
+    pub fn save(&self) {
+        let path = Self::config_path();
+        if let Ok(json) = serde_json::to_string_pretty(self) {
+            let _ = std::fs::write(path, json);
+        }
+    }
+}
