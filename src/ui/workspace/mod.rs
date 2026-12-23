@@ -1,16 +1,14 @@
+mod editor;
+pub(crate) mod files;
+pub(crate) mod issues;
+mod outline;
 mod preview;
+mod typst_highlight;
 
 use super::{TypstStudioApp, WorkspaceMode};
 use eframe::egui;
-use egui::{
-    Align, CornerRadius, CursorIcon, FontId, Layout, Margin, RichText, ScrollArea, Sense, Stroke,
-    Vec2,
-};
-use studio_ui::{
-    semibold,
-    widgets::{icon_btn, paint_divider},
-    Icon, StudioLang, ThemePalette,
-};
+use egui::{Align, CornerRadius, CursorIcon, Layout, Margin, RichText, Sense, Stroke, Vec2};
+use studio_ui::{semibold, ThemePalette};
 
 impl TypstStudioApp {
     pub(crate) fn render_workspace(&mut self, ui: &mut egui::Ui, pal: &ThemePalette) {
@@ -77,7 +75,6 @@ impl TypstStudioApp {
     }
 
     fn render_left_panel(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, w: f32, h: f32) {
-        let is_es = self.config.lang == StudioLang::Es;
         egui::Frame::new()
             .fill(pal.surface_card)
             .stroke(Stroke::new(1.0, pal.outline))
@@ -89,227 +86,15 @@ impl TypstStudioApp {
                 ui.spacing_mut().item_spacing.y = 8.0;
 
                 match self.active_mode {
-                    WorkspaceMode::Editor => {
-                        ui.horizontal(|ui| {
-                            let dirty_mark = if self.active_file_dirty { " •" } else { "" };
-                            ui.label(
-                                RichText::new(format!("{}{dirty_mark}", self.active_file_name))
-                                    .font(semibold(13.5))
-                                    .color(pal.on_surface),
-                            );
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                ui.label(
-                                    RichText::new("Typst")
-                                        .size(11.5)
-                                        .color(pal.on_surface_muted),
-                                );
-                            });
-                        });
-                        paint_divider(ui, pal);
-
-                        if self.active_project_id.is_none() {
-                            self.render_placeholder_body(
-                                ui,
-                                pal,
-                                if is_es {
-                                    "Abre o crea un proyecto"
-                                } else {
-                                    "Open or create a project"
-                                },
-                                if is_es {
-                                    "Selecciona un proyecto en el gestor para comenzar a editar código Typst en tiempo real."
-                                } else {
-                                    "Pick a project in the manager to start editing Typst code in real time."
-                                },
-                            );
-                        } else {
-                            let avail = ui.available_size();
-                            egui::Frame::new()
-                                .fill(pal.surface)
-                                .stroke(Stroke::new(1.0, pal.outline))
-                                .corner_radius(CornerRadius::same(8))
-                                .inner_margin(Margin::same(8))
-                                .show(ui, |ui| {
-                                    let inner_w = (avail.x - 16.0).max(160.0);
-                                    let inner_h = (avail.y - 16.0).max(120.0);
-                                    ui.set_min_size(Vec2::new(inner_w, inner_h));
-                                    ui.set_max_size(Vec2::new(inner_w, inner_h));
-
-                                    ScrollArea::vertical()
-                                        .id_salt("typst_editor_scroll")
-                                        .auto_shrink([false, false])
-                                        .show(ui, |ui| {
-                                            let resp = ui.add_sized(
-                                                Vec2::new(
-                                                    (inner_w - 8.0).max(120.0),
-                                                    inner_h,
-                                                ),
-                                                egui::TextEdit::multiline(
-                                                    &mut self.active_file_content,
-                                                )
-                                                .font(FontId::monospace(13.0))
-                                                .code_editor()
-                                                .frame(egui::Frame::NONE)
-                                                .lock_focus(true),
-                                            );
-                                            if resp.changed() {
-                                                self.mark_active_file_modified();
-                                            }
-                                        });
-                                });
-                        }
-                    }
-                    WorkspaceMode::Files => {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 6.0;
-                            let tree_tip = if self.files_show_tree {
-                                if is_es {
-                                    "Ocultar panel de árbol"
-                                } else {
-                                    "Hide tree panel"
-                                }
-                            } else if is_es {
-                                "Mostrar panel de árbol"
-                            } else {
-                                "Show tree panel"
-                            };
-                            let tree_icon = if self.files_show_tree {
-                                Icon::PanelLeftClose
-                            } else {
-                                Icon::PanelLeftOpen
-                            };
-                            if icon_btn(ui, pal, tree_icon, tree_tip, self.files_show_tree)
-                                .clicked()
-                            {
-                                self.files_show_tree = !self.files_show_tree;
-                            }
-                            ui.label(
-                                RichText::new(if is_es {
-                                    "Archivos del proyecto"
-                                } else {
-                                    "Project files"
-                                })
-                                .font(semibold(13.5))
-                                .color(pal.on_surface),
-                            );
-
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                ui.spacing_mut().item_spacing.x = 4.0;
-                                if icon_btn(
-                                    ui,
-                                    pal,
-                                    Icon::LayoutGrid,
-                                    if is_es {
-                                        "Vista en cuadrícula"
-                                    } else {
-                                        "Grid view"
-                                    },
-                                    self.files_grid_view,
-                                )
-                                .clicked()
-                                {
-                                    self.files_grid_view = true;
-                                }
-                                if icon_btn(
-                                    ui,
-                                    pal,
-                                    Icon::List,
-                                    if is_es { "Vista en lista" } else { "List view" },
-                                    !self.files_grid_view,
-                                )
-                                .clicked()
-                                {
-                                    self.files_grid_view = false;
-                                }
-                            });
-                        });
-                        paint_divider(ui, pal);
-                        self.render_placeholder_body(
-                            ui,
-                            pal,
-                            if is_es {
-                                "Explorador de archivos del proyecto (Fase 5)"
-                            } else {
-                                "Project File Explorer (Phase 5)"
-                            },
-                            if is_es {
-                                "Árbol ocultable a la izquierda + vista en filas o cuadrícula a la derecha para archivos y carpetas del proyecto."
-                            } else {
-                                "Collapsible tree on the left + list or grid view on the right for project files and folders."
-                            },
-                        );
-                    }
-                    WorkspaceMode::Outline => {
-                        ui.label(
-                            RichText::new(if is_es {
-                                "Esquema del documento"
-                            } else {
-                                "Document outline"
-                            })
-                            .font(semibold(13.5))
-                            .color(pal.on_surface),
-                        );
-                        paint_divider(ui, pal);
-                        let outline_desc = if is_es {
-                            format!(
-                                "{} encabezado(s) detectado(s). La navegación con salto de línea se integra en la Fase 5.",
-                                self.outline_items.len()
-                            )
-                        } else {
-                            format!(
-                                "{} heading(s) detected. Jump-to-line navigation arrives in Phase 5.",
-                                self.outline_items.len()
-                            )
-                        };
-                        self.render_placeholder_body(
-                            ui,
-                            pal,
-                            if is_es {
-                                "Esquema / Outline (Fase 5)"
-                            } else {
-                                "Outline (Phase 5)"
-                            },
-                            &outline_desc,
-                        );
-                    }
-                    WorkspaceMode::Issues => {
-                        ui.label(
-                            RichText::new(if is_es {
-                                "Problemas y sugerencias"
-                            } else {
-                                "Issues & suggestions"
-                            })
-                            .font(semibold(13.5))
-                            .color(pal.on_surface),
-                        );
-                        paint_divider(ui, pal);
-                        let issues_desc = if is_es {
-                            format!(
-                                "{} problema(s) / advertencia(s) detectado(s). El panel interactivo completo se integra en la Fase 5.",
-                                self.diagnostics.len()
-                            )
-                        } else {
-                            format!(
-                                "{} issue(s) / warning(s) detected. Full interactive panel arrives in Phase 5.",
-                                self.diagnostics.len()
-                            )
-                        };
-                        self.render_placeholder_body(
-                            ui,
-                            pal,
-                            if is_es {
-                                "Diagnósticos de Typst (Fase 5)"
-                            } else {
-                                "Typst Diagnostics (Phase 5)"
-                            },
-                            &issues_desc,
-                        );
-                    }
+                    WorkspaceMode::Editor => self.render_editor_mode(ui, pal),
+                    WorkspaceMode::Files => self.render_files_mode(ui, pal),
+                    WorkspaceMode::Outline => self.render_outline_mode(ui, pal),
+                    WorkspaceMode::Issues => self.render_issues_mode(ui, pal),
                 }
             });
     }
 
-    fn render_placeholder_body(
+    pub(super) fn render_placeholder_body(
         &self,
         ui: &mut egui::Ui,
         pal: &ThemePalette,

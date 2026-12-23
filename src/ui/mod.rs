@@ -21,6 +21,8 @@ use studio_ui::{
     set_window_chrome_style, setup_fonts, sync_ui_visuals, OptionsWindowState, SidebarState,
     ThemePalette, ToastKind, ToastState,
 };
+use workspace::files::ProjectFilesUiState;
+use workspace::issues::IssuesFilter;
 
 const COMPILE_DEBOUNCE_MS: u64 = 180;
 const AUTOSAVE_DEBOUNCE_MS: u64 = 900;
@@ -57,7 +59,7 @@ pub struct TypstStudioApp {
     pub(crate) last_edit_at: Option<Instant>,
     pub(crate) thumb_cache: ThumbnailCache,
 
-    // Motor embebido Typst (Fase 4)
+    // Motor embebido Typst
     pub(crate) compiler_worker: TypstWorker,
     pub(crate) compiler_fonts_ready: bool,
     pub(crate) compile_seq: u64,
@@ -71,15 +73,19 @@ pub struct TypstStudioApp {
     pub(crate) outline_items: Vec<OutlineItem>,
     pub(crate) exporting: bool,
 
+    // Estado de los 4 paneles del workspace (Fase 5)
     pub(crate) active_mode: WorkspaceMode,
     pub(crate) sidebar: SidebarState,
     pub(crate) options_win: OptionsWindowState,
     pub(crate) options_tab: OptionsTab,
     pub(crate) projects_modal_open: bool,
     pub(crate) projects_modal: ProjectsModalState,
+    pub(crate) files_ui: ProjectFilesUiState,
+    pub(crate) issues_filter: IssuesFilter,
+    pub(crate) pending_jump_line: Option<(usize, usize)>,
     pub(crate) toast: ToastState,
 
-    // Estado base del workspace
+    // Estado visual del workspace
     pub(crate) active_project_name: String,
     pub(crate) active_file_name: String,
     pub(crate) preview_fit_width: bool,
@@ -182,6 +188,9 @@ impl TypstStudioApp {
             options_tab: OptionsTab::Appearance,
             projects_modal_open: open_projects_on_start,
             projects_modal: ProjectsModalState::default(),
+            files_ui: ProjectFilesUiState::default(),
+            issues_filter: IssuesFilter::All,
+            pending_jump_line: None,
             toast: ToastState::default(),
             active_project_name,
             active_file_name,
@@ -229,6 +238,8 @@ impl TypstStudioApp {
             self.active_file_content = text;
             self.active_file_dirty = false;
             self.last_edit_at = None;
+            self.files_ui.reset_for_project();
+            self.pending_jump_line = None;
             self.preview_textures.clear();
             self.preview_dark_textures.clear();
             self.diagnostics.clear();
@@ -241,6 +252,33 @@ impl TypstStudioApp {
             self.config.save();
 
             self.schedule_compile(true);
+        }
+    }
+
+    /// Cambia el archivo abierto en el editor dentro del proyecto activo,
+    /// guardando cambios previos antes de cargar el nuevo archivo.
+    pub(crate) fn open_project_file(&mut self, rel_path: &str) {
+        let Some(proj_id) = self.active_project_id.clone() else {
+            return;
+        };
+        if self.active_file_name == rel_path {
+            return;
+        }
+        self.save_active_file(false);
+        match self
+            .store
+            .read_project_file_text(&self.active_account_id, &proj_id, rel_path)
+        {
+            Ok(text) => {
+                self.active_file_name = rel_path.to_string();
+                self.active_file_content = text;
+                self.active_file_dirty = false;
+                self.last_edit_at = None;
+                self.pending_jump_line = None;
+            }
+            Err(e) => {
+                self.toast.show(e.to_string(), ToastKind::Error);
+            }
         }
     }
 
@@ -343,7 +381,6 @@ impl TypstStudioApp {
     }
 
     fn poll_compiler(&mut self, ctx: &egui::Context) {
-        // Autoguardado discreto tras pausar escritura
         if self.active_file_dirty {
             if let Some(edited) = self.last_edit_at {
                 let elapsed = edited.elapsed();
@@ -357,7 +394,6 @@ impl TypstStudioApp {
             }
         }
 
-        // Despacho de compilación con debounce una vez listas las fuentes
         if let Some(when) = self.pending_compile_at {
             if self.compiler_fonts_ready {
                 let now = Instant::now();
@@ -370,7 +406,6 @@ impl TypstStudioApp {
             }
         }
 
-        // Respuestas del hilo TypstWorker
         while let Ok(resp) = self.compiler_worker.rx.try_recv() {
             match resp {
                 WorkerResponse::FontsReady => {
@@ -453,6 +488,37 @@ impl TypstStudioApp {
         }
     }
 
+    fn handle_global_shortcuts(&mut self, ctx: &egui::Context) {
+        let (save, toggle_projects, zoom_in, zoom_out, zoom_reset) = ctx.input(|i| {
+            let ctrl = i.modifiers.ctrl || i.modifiers.command;
+            (
+                ctrl && i.key_pressed(egui::Key::S),
+                ctrl && i.key_pressed(egui::Key::P),
+                ctrl && (i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals)),
+                ctrl && i.key_pressed(egui::Key::Minus),
+                ctrl && i.key_pressed(egui::Key::Num0),
+            )
+        });
+        if save {
+            self.save_active_file(true);
+        }
+        if toggle_projects {
+            self.projects_modal_open = !self.projects_modal_open;
+        }
+        if zoom_in {
+            self.preview_fit_width = false;
+            self.preview_zoom = (self.preview_zoom + 0.15).clamp(0.25, 4.0);
+        }
+        if zoom_out {
+            self.preview_fit_width = false;
+            self.preview_zoom = (self.preview_zoom - 0.15).clamp(0.25, 4.0);
+        }
+        if zoom_reset {
+            self.preview_fit_width = true;
+            self.preview_zoom = 1.0;
+        }
+    }
+
     fn render_secondary_windows(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         self.render_options_window(ctx, pal);
         self.render_projects_modal(ctx, pal);
@@ -475,11 +541,7 @@ impl eframe::App for TypstStudioApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_compiler(&ctx);
-
-        // Atajo global Ctrl+S para guardar archivo activo
-        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::S)) {
-            self.save_active_file(true);
-        }
+        self.handle_global_shortcuts(&ctx);
 
         self.config.window.capture_from_ctx(&ctx);
         set_window_chrome_style(&ctx, self.config.chrome_style);
@@ -529,7 +591,6 @@ fn invert_page_for_dark_mode(src: &ColorImage) -> ColorImage {
             bytes.extend_from_slice(&[r, g, b, a]);
             continue;
         }
-        // Mapeo suave de blanco (255) -> gris grafito oscuro (26) y negro (0) -> casi blanco (236)
         let inv = |v: u8| -> u8 {
             let f = 1.0 - (f32::from(v) / 255.0);
             (26.0 + f * 210.0).round().clamp(0.0, 255.0) as u8
