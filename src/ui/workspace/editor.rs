@@ -75,7 +75,7 @@ impl TypstStudioApp {
                 if icon_btn(
                     ui,
                     pal,
-                    Icon::WrapText,
+                    Icon::TextWrap,
                     wrap_tip,
                     self.config.editor_word_wrap,
                 )
