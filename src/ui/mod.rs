@@ -13,7 +13,7 @@ use crate::storage::thumbs::ThumbnailCache;
 use crate::storage::WorkspaceStore;
 use crate::APP_TITLE;
 use eframe::egui;
-use egui::{ColorImage, Margin, Rect, Stroke, TextureHandle, TextureOptions, Vec2};
+use egui::{Margin, Rect, Stroke, TextureHandle, TextureOptions, Vec2};
 use pdf_webview::{PreviewWebViewHost, WebViewEvent};
 use projects_modal::ProjectsModalState;
 use std::collections::HashMap;
@@ -77,6 +77,7 @@ pub struct TypstStudioApp {
     pub(crate) preview_viewport_rect: Option<Rect>,
     pub(crate) preview_textures: Vec<TextureHandle>,
     pub(crate) preview_dark_textures: Vec<TextureHandle>,
+    pub(crate) preview_invert_textures: Vec<TextureHandle>,
     pub(crate) diagnostics: Vec<TypstDiagnostic>,
     pub(crate) outline_items: Vec<OutlineItem>,
     pub(crate) exporting: bool,
@@ -103,7 +104,7 @@ pub struct TypstStudioApp {
     // Estado visual del workspace
     pub(crate) active_project_name: String,
     pub(crate) active_file_name: String,
-    pub(crate) preview_fit_width: bool,
+    pub(crate) preview_fit_mode: studio_ui::widgets::ZoomFitMode,
     pub(crate) preview_zoom: f32,
     pub(crate) preview_scroll: Vec2,
     pub(crate) preview_panning: bool,
@@ -202,6 +203,7 @@ impl TypstStudioApp {
             preview_viewport_rect: None,
             preview_textures: Vec::new(),
             preview_dark_textures: Vec::new(),
+            preview_invert_textures: Vec::new(),
             diagnostics: Vec::new(),
             outline_items: Vec::new(),
             exporting: false,
@@ -222,7 +224,7 @@ impl TypstStudioApp {
             toast: ToastState::default(),
             active_project_name,
             active_file_name,
-            preview_fit_width: true,
+            preview_fit_mode: studio_ui::widgets::ZoomFitMode::FitWidth,
             preview_zoom: 1.0,
             preview_scroll: Vec2::ZERO,
             preview_panning: false,
@@ -275,6 +277,7 @@ impl TypstStudioApp {
             self.preview_svg_seq = self.preview_svg_seq.wrapping_add(1);
             self.preview_textures.clear();
             self.preview_dark_textures.clear();
+            self.preview_invert_textures.clear();
             self.preview_scroll = Vec2::ZERO;
             self.diagnostics.clear();
             self.outline_items.clear();
@@ -476,8 +479,10 @@ impl TypstStudioApp {
                     if !pages.is_empty() {
                         let mut light_tex = Vec::with_capacity(pages.len());
                         let mut dark_tex = Vec::with_capacity(pages.len());
+                        let mut invert_tex = Vec::with_capacity(pages.len());
                         for (idx, img) in pages.into_iter().enumerate() {
-                            let dark_img = invert_page_for_dark_mode(&img);
+                            let dark_img = studio_ui::widgets::dark_page_preserve_images(&img);
+                            let invert_img = studio_ui::widgets::invert_page_full(&img);
                             light_tex.push(ctx.load_texture(
                                 format!("typst_page_light_{seq}_{idx}"),
                                 img,
@@ -488,12 +493,19 @@ impl TypstStudioApp {
                                 dark_img,
                                 TextureOptions::LINEAR,
                             ));
+                            invert_tex.push(ctx.load_texture(
+                                format!("typst_page_invert_{seq}_{idx}"),
+                                invert_img,
+                                TextureOptions::LINEAR,
+                            ));
                         }
                         self.preview_textures = light_tex;
                         self.preview_dark_textures = dark_tex;
+                        self.preview_invert_textures = invert_tex;
                     } else if self.webview_available {
                         self.preview_textures.clear();
                         self.preview_dark_textures.clear();
+                        self.preview_invert_textures.clear();
                     }
 
                     if thumb_updated {
@@ -542,7 +554,7 @@ impl TypstStudioApp {
         for ev in events {
             match ev {
                 WebViewEvent::ZoomChanged(z) => {
-                    self.preview_fit_width = false;
+                    self.preview_fit_mode = studio_ui::widgets::ZoomFitMode::Custom;
                     self.preview_zoom = z.clamp(0.25, 4.0);
                 }
                 WebViewEvent::Undo => {
@@ -605,15 +617,15 @@ impl TypstStudioApp {
             self.projects_modal_open = !self.projects_modal_open;
         }
         if zoom_in {
-            self.preview_fit_width = false;
+            self.preview_fit_mode = studio_ui::widgets::ZoomFitMode::Custom;
             self.preview_zoom = (self.preview_zoom + 0.15).clamp(0.25, 4.0);
         }
         if zoom_out {
-            self.preview_fit_width = false;
+            self.preview_fit_mode = studio_ui::widgets::ZoomFitMode::Custom;
             self.preview_zoom = (self.preview_zoom - 0.15).clamp(0.25, 4.0);
         }
         if zoom_reset {
-            self.preview_fit_width = true;
+            self.preview_fit_mode = studio_ui::widgets::ZoomFitMode::FitWidth;
             self.preview_zoom = 1.0;
             self.preview_scroll = Vec2::ZERO;
         }
@@ -703,8 +715,8 @@ impl eframe::App for TypstStudioApp {
             pal.surface,
             pal.outline_variant,
             self.preview_zoom,
-            self.preview_fit_width,
-            self.config.preview_dark_page,
+            self.preview_fit_mode,
+            self.config.preview_page_mode,
         );
 
         // Enrutar avisos (toast) dentro del WebView2 cuando está visible para que no queden tapados
@@ -748,24 +760,4 @@ fn sync_editor_cursor(
             )));
         state.store(ctx, editor_id);
     }
-}
-
-/// Genera una versión de página oscura legible invirtiendo la luminancia suavemente
-/// para previsualización cómoda de noche en el fallback rasterizado (sin alterar el archivo exportado).
-fn invert_page_for_dark_mode(src: &ColorImage) -> ColorImage {
-    let pixels = src.pixels();
-    let mut bytes = Vec::with_capacity(pixels.len() * 4);
-    for &c in pixels {
-        let [r, g, b, a] = c.to_array();
-        if a == 0 {
-            bytes.extend_from_slice(&[r, g, b, a]);
-            continue;
-        }
-        let inv = |v: u8| -> u8 {
-            let f = 1.0 - (f32::from(v) / 255.0);
-            (26.0 + f * 210.0).round().clamp(0.0, 255.0) as u8
-        };
-        bytes.extend_from_slice(&[inv(r), inv(g), inv(b), a]);
-    }
-    ColorImage::from_rgba_premultiplied(src.resolution(), &bytes)
 }

@@ -33,7 +33,7 @@ pub struct AppConfig {
     #[serde(default)]
     pub editor_word_wrap: bool,
     #[serde(default)]
-    pub preview_dark_page: bool,
+    pub preview_page_mode: studio_ui::widgets::DocumentPreviewMode,
     #[serde(default)]
     pub last_account_id: Option<String>,
     #[serde(default)]
@@ -52,7 +52,7 @@ impl Default for AppConfig {
             split_ratio: default_split_ratio(),
             files_split_ratio: default_files_split_ratio(),
             editor_word_wrap: false,
-            preview_dark_page: false,
+            preview_page_mode: studio_ui::widgets::DocumentPreviewMode::Light,
             last_account_id: None,
             last_project_id: None,
         }

@@ -39,8 +39,8 @@ pub struct PreviewWebViewHost {
     last_visible: bool,
     last_theme: Option<(Color32, Color32)>,
     last_zoom: f32,
-    last_fit_width: bool,
-    last_dark_page: bool,
+    last_fit_mode: studio_ui::widgets::ZoomFitMode,
+    last_page_mode: studio_ui::widgets::DocumentPreviewMode,
     last_toast: Option<(String, Color32, Color32, Color32)>,
     events: Arc<Mutex<Vec<WebViewEvent>>>,
 }
@@ -57,8 +57,8 @@ impl Default for PreviewWebViewHost {
             last_visible: false,
             last_theme: None,
             last_zoom: 1.0,
-            last_fit_width: true,
-            last_dark_page: false,
+            last_fit_mode: studio_ui::widgets::ZoomFitMode::FitWidth,
+            last_page_mode: studio_ui::widgets::DocumentPreviewMode::Light,
             last_toast: None,
             events: Arc::new(Mutex::new(Vec::new())),
         }
@@ -110,8 +110,8 @@ impl PreviewWebViewHost {
         bg: Color32,
         outline: Color32,
         zoom: f32,
-        fit_width: bool,
-        dark_page: bool,
+        fit_mode: studio_ui::widgets::ZoomFitMode,
+        page_mode: studio_ui::widgets::DocumentPreviewMode,
     ) {
         if self.init_failed {
             return;
@@ -154,7 +154,7 @@ impl PreviewWebViewHost {
 
             let events_sink = Arc::clone(&self.events);
             let repainter = ctx.clone();
-            let html = build_viewer_html(bg, outline, svgs, zoom, fit_width, dark_page);
+            let html = build_viewer_html(bg, outline, svgs, zoom, fit_mode, page_mode);
 
             let builder = WebViewBuilder::new_with_web_context(wc)
                 .with_bounds(wry_rect)
@@ -192,8 +192,8 @@ impl PreviewWebViewHost {
                     self.last_visible = true;
                     self.last_theme = Some((bg, outline));
                     self.last_zoom = zoom;
-                    self.last_fit_width = fit_width;
-                    self.last_dark_page = dark_page;
+                    self.last_fit_mode = fit_mode;
+                    self.last_page_mode = page_mode;
                 }
                 Err(_) => {
                     self.init_failed = true;
@@ -227,22 +227,30 @@ impl PreviewWebViewHost {
                 self.last_svg_seq = svg_seq;
             }
 
-            if self.last_fit_width != fit_width || (self.last_zoom - zoom).abs() > 0.005 {
+            if self.last_fit_mode != fit_mode || (self.last_zoom - zoom).abs() > 0.005 {
+                let fit_str = match fit_mode {
+                    studio_ui::widgets::ZoomFitMode::FitWidth => "width",
+                    studio_ui::widgets::ZoomFitMode::FitHeight => "height",
+                    studio_ui::widgets::ZoomFitMode::Custom => "custom",
+                };
                 let _ = wv.evaluate_script(&format!(
-                    "if(window.__setZoom)window.__setZoom({:.4},{});",
-                    zoom.clamp(0.25, 4.0),
-                    if fit_width { "true" } else { "false" }
+                    "if(window.__setZoom)window.__setZoom({:.4},'{fit_str}');",
+                    zoom.clamp(0.25, 4.0)
                 ));
                 self.last_zoom = zoom;
-                self.last_fit_width = fit_width;
+                self.last_fit_mode = fit_mode;
             }
 
-            if self.last_dark_page != dark_page {
+            if self.last_page_mode != page_mode {
+                let mode_str = match page_mode {
+                    studio_ui::widgets::DocumentPreviewMode::Light => "light",
+                    studio_ui::widgets::DocumentPreviewMode::Dark => "dark",
+                    studio_ui::widgets::DocumentPreviewMode::Invert => "invert",
+                };
                 let _ = wv.evaluate_script(&format!(
-                    "if(window.__setDarkPage)window.__setDarkPage({});",
-                    if dark_page { "true" } else { "false" }
+                    "if(window.__setPageMode)window.__setPageMode('{mode_str}');"
                 ));
-                self.last_dark_page = dark_page;
+                self.last_page_mode = page_mode;
             }
 
             if !self.last_visible {
@@ -309,14 +317,22 @@ fn build_viewer_html(
     outline: Color32,
     initial_svgs: &[String],
     zoom: f32,
-    fit_width: bool,
-    dark_page: bool,
+    fit_mode: studio_ui::widgets::ZoomFitMode,
+    page_mode: studio_ui::widgets::DocumentPreviewMode,
 ) -> String {
     let bg_hex = format!("#{:02X}{:02X}{:02X}", bg.r(), bg.g(), bg.b());
     let bd_hex = format!("#{:02X}{:02X}{:02X}", outline.r(), outline.g(), outline.b());
     let initial_json = serde_json::to_string(initial_svgs).unwrap_or_else(|_| "[]".to_string());
-    let fit_str = if fit_width { "true" } else { "false" };
-    let dark_cls = if dark_page { "dark-page" } else { "" };
+    let fit_str = match fit_mode {
+        studio_ui::widgets::ZoomFitMode::FitWidth => "width",
+        studio_ui::widgets::ZoomFitMode::FitHeight => "height",
+        studio_ui::widgets::ZoomFitMode::Custom => "custom",
+    };
+    let dark_cls = match page_mode {
+        studio_ui::widgets::DocumentPreviewMode::Light => "",
+        studio_ui::widgets::DocumentPreviewMode::Dark => "dark-page",
+        studio_ui::widgets::DocumentPreviewMode::Invert => "invert-page",
+    };
     let z = zoom.clamp(0.25, 4.0);
 
     format!(
@@ -343,6 +359,8 @@ fn build_viewer_html(
     overflow: auto;
     padding: 12px;
     background: var(--bg);
+    cursor: grab;
+    user-select: none;
   }}
   #viewport.grab {{ cursor: grab; user-select: none; }}
   #viewport.grabbing {{ cursor: grabbing; user-select: none; }}
@@ -377,10 +395,12 @@ fn build_viewer_html(
     width: 100%;
     height: auto;
   }}
-  #pages.dark-page .page {{
+  #pages.dark-page .page,
+  #pages.invert-page .page {{
     background: #080808;
   }}
-  #pages.dark-page .page > svg {{
+  #pages.dark-page .page > svg,
+  #pages.invert-page .page > svg {{
     background: #ffffff;
     filter: invert(0.95) hue-rotate(180deg) contrast(1.04);
   }}
@@ -417,11 +437,33 @@ fn build_viewer_html(
   const pagesEl = document.getElementById('pages');
   const toastEl = document.getElementById('ts-toast');
   let zoom = {z:.4};
-  let fitWidth = {fit_str};
+  let fitMode = '{fit_str}';
+
+  function getFirstPageAspect() {{
+    const svg = pagesEl.querySelector('.page > svg');
+    if (svg) {{
+      const vb = svg.getAttribute('viewBox');
+      if (vb) {{
+        const parts = vb.trim().split(/[\s,]+/).map(Number);
+        if (parts.length === 4 && parts[2] > 0 && parts[3] > 0) {{
+          return parts[3] / parts[2];
+        }}
+      }}
+      const wAttr = parseFloat(svg.getAttribute('width') || '0');
+      const hAttr = parseFloat(svg.getAttribute('height') || '0');
+      if (wAttr > 0 && hAttr > 0) return hAttr / wAttr;
+    }}
+    return 1.414;
+  }}
 
   function calcPageWidth() {{
     const base = Math.max(200, vp.clientWidth - 28);
-    return fitWidth ? base : Math.round(base * zoom);
+    if (fitMode === 'width') return base;
+    if (fitMode === 'height') {{
+      const availH = Math.max(160, vp.clientHeight - 28);
+      return Math.max(120, Math.round(availH / getFirstPageAspect()));
+    }}
+    return Math.round(base * zoom);
   }}
 
   function applyPageSizes(anchorClientX, anchorClientY, oldW) {{
@@ -448,16 +490,17 @@ fn build_viewer_html(
     vp.style.background = bg;
   }};
 
-  window.__setZoom = function(z, fit) {{
+  window.__setZoom = function(z, mode) {{
     const oldW = calcPageWidth();
     zoom = Math.max(0.25, Math.min(4.0, z));
-    fitWidth = !!fit;
+    fitMode = (mode === 'width' || mode === 'height') ? mode : 'custom';
     const rect = vp.getBoundingClientRect();
     applyPageSizes(rect.left + rect.width * 0.5, rect.top + rect.height * 0.5, oldW);
   }};
 
-  window.__setDarkPage = function(enabled) {{
-    pagesEl.classList.toggle('dark-page', !!enabled);
+  window.__setPageMode = function(mode) {{
+    pagesEl.classList.toggle('dark-page', mode === 'dark');
+    pagesEl.classList.toggle('invert-page', mode === 'invert');
   }};
 
   window.__setPages = function(svgs) {{
@@ -489,9 +532,10 @@ fn build_viewer_html(
     if (e.ctrlKey || e.metaKey) {{
       e.preventDefault();
       const oldW = calcPageWidth();
-      if (fitWidth) {{
-        fitWidth = false;
-        zoom = 1.0;
+      if (fitMode !== 'custom') {{
+        const base = Math.max(200, vp.clientWidth - 28);
+        zoom = Math.max(0.25, Math.min(4.0, oldW / base));
+        fitMode = 'custom';
       }}
       const factor = e.deltaY < 0 ? 1.12 : (1 / 1.12);
       zoom = Math.max(0.25, Math.min(4.0, zoom * factor));
@@ -506,9 +550,8 @@ fn build_viewer_html(
     }}
   }}, {{ passive: false }});
 
-  // Espacio + arrastrar (o botón central) = paneo libre
+  // Navegación con cursor de manito por defecto (arrastrar con botón izquierdo o central)
   // + Reenvío de Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y / Ctrl+S / Ctrl+P al editor
-  let spaceDown = false;
   let dragging = false;
   let lastX = 0, lastY = 0;
 
@@ -542,36 +585,19 @@ fn build_viewer_html(
         return;
       }}
     }}
-    if (e.code === 'Space' || e.key === ' ') {{
-      e.preventDefault();
-      if (!e.repeat) {{
-        spaceDown = true;
-        if (!dragging) vp.classList.add('grab');
-      }}
-    }}
   }}, {{ capture: true }});
 
-  window.addEventListener('keyup', function(e) {{
-    if (e.code === 'Space' || e.key === ' ') {{
-      e.preventDefault();
-      spaceDown = false;
-      dragging = false;
-      vp.classList.remove('grab', 'grabbing');
-    }}
-  }}, {{ capture: true }});
   window.addEventListener('blur', function() {{
-    spaceDown = false;
     dragging = false;
-    vp.classList.remove('grab', 'grabbing');
+    vp.classList.remove('grabbing');
   }});
 
   vp.addEventListener('mousedown', function(e) {{
-    if ((spaceDown && e.button === 0) || e.button === 1) {{
+    if (e.button === 0 || e.button === 1) {{
       e.preventDefault();
       dragging = true;
       lastX = e.clientX;
       lastY = e.clientY;
-      vp.classList.remove('grab');
       vp.classList.add('grabbing');
     }}
   }});
@@ -588,11 +614,10 @@ fn build_viewer_html(
     if (!dragging) return;
     dragging = false;
     vp.classList.remove('grabbing');
-    if (spaceDown) vp.classList.add('grab');
   }});
 
   window.addEventListener('resize', function() {{
-    if (fitWidth) applyPageSizes();
+    if (fitMode !== 'custom') applyPageSizes();
   }});
 
   window.__setToast = function(msg, bg, border, fg) {{
@@ -651,8 +676,8 @@ impl PreviewWebViewHost {
         _bg: Color32,
         _outline: Color32,
         _zoom: f32,
-        _fit_width: bool,
-        _dark_page: bool,
+        _fit_mode: studio_ui::widgets::ZoomFitMode,
+        _page_mode: studio_ui::widgets::DocumentPreviewMode,
     ) {
     }
 }

@@ -9,7 +9,7 @@ use studio_ui::{
     cap_center_offset_y, card_frame, paint_icon, paint_two_line_centered, semibold,
     widgets::{
         icon_accent_btn, icon_btn, paint_divider, paint_spinner, paint_status_badge,
-        small_secondary_btn,
+        zoom_button_group, ZoomButtonAction, ZoomFitMode,
     },
     Icon, StudioLang, ThemePalette, ToastKind,
 };
@@ -64,61 +64,79 @@ impl TypstStudioApp {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
 
-                    if icon_btn(
+                    let zoom_pct = (self.preview_zoom * 100.0).round().clamp(25.0, 400.0) as u32;
+                    match zoom_button_group(
                         ui,
                         pal,
-                        Icon::Minus,
-                        if is_es { "Alejar" } else { "Zoom out" },
-                        false,
-                    )
-                    .clicked()
-                    {
-                        self.preview_fit_width = false;
-                        self.preview_zoom = (self.preview_zoom - 0.15).clamp(0.25, 4.0);
-                    }
-
-                    let zoom_lbl = if self.preview_fit_width {
-                        if is_es {
-                            "Ajustar".to_string()
-                        } else {
-                            "Fit".to_string()
+                        "ts_preview_zoom_grp",
+                        zoom_pct,
+                        self.preview_fit_mode,
+                        28.0,
+                        self.config.lang,
+                    ) {
+                        ZoomButtonAction::ZoomOut => {
+                            self.preview_fit_mode = ZoomFitMode::Custom;
+                            self.preview_zoom = (self.preview_zoom - 0.15).clamp(0.25, 4.0);
                         }
-                    } else {
-                        format!("{}%", (self.preview_zoom * 100.0).round() as i32)
-                    };
-                    if small_secondary_btn(ui, pal, &zoom_lbl, 64.0, 28.0) {
-                        self.preview_fit_width = !self.preview_fit_width;
-                        self.preview_zoom = 1.0;
-                        if self.preview_fit_width {
+                        ZoomButtonAction::ZoomIn => {
+                            self.preview_fit_mode = ZoomFitMode::Custom;
+                            self.preview_zoom = (self.preview_zoom + 0.15).clamp(0.25, 4.0);
+                        }
+                        ZoomButtonAction::FitWidth => {
+                            self.preview_fit_mode = ZoomFitMode::FitWidth;
+                            self.preview_zoom = 1.0;
                             self.preview_scroll = Vec2::ZERO;
                         }
-                    }
-
-                    if icon_btn(
-                        ui,
-                        pal,
-                        Icon::Plus,
-                        if is_es { "Acercar" } else { "Zoom in" },
-                        false,
-                    )
-                    .clicked()
-                    {
-                        self.preview_fit_width = false;
-                        self.preview_zoom = (self.preview_zoom + 0.15).clamp(0.25, 4.0);
+                        ZoomButtonAction::FitHeight => {
+                            self.preview_fit_mode = ZoomFitMode::FitHeight;
+                            self.preview_scroll.x = 0.0;
+                        }
+                        ZoomButtonAction::SetPercent(pct) => {
+                            self.preview_fit_mode = ZoomFitMode::Custom;
+                            self.preview_zoom = (pct as f32 / 100.0).clamp(0.25, 4.0);
+                        }
+                        ZoomButtonAction::None => {}
                     }
 
                     let dark_tip = if is_es {
-                        "Invertir página en modo oscuro"
+                        "Modo oscuro de página (conserva imágenes)"
                     } else {
-                        "Toggle dark page preview"
+                        "Dark page mode (preserves images)"
                     };
-                    let dark_clicked = if self.config.preview_dark_page {
+                    let dark_active = self.config.preview_page_mode
+                        == studio_ui::widgets::DocumentPreviewMode::Dark;
+                    let dark_clicked = if dark_active {
                         icon_accent_btn(ui, pal, Icon::Moon, dark_tip).clicked()
                     } else {
                         icon_btn(ui, pal, Icon::Moon, dark_tip, false).clicked()
                     };
                     if dark_clicked {
-                        self.config.preview_dark_page = !self.config.preview_dark_page;
+                        self.config.preview_page_mode = if dark_active {
+                            studio_ui::widgets::DocumentPreviewMode::Light
+                        } else {
+                            studio_ui::widgets::DocumentPreviewMode::Dark
+                        };
+                        self.config.save();
+                    }
+
+                    let invert_tip = if is_es {
+                        "Invertir página e imágenes (fondo blanco a oscuro)"
+                    } else {
+                        "Invert page and images (white background to dark)"
+                    };
+                    let invert_active = self.config.preview_page_mode
+                        == studio_ui::widgets::DocumentPreviewMode::Invert;
+                    let invert_clicked = if invert_active {
+                        icon_accent_btn(ui, pal, Icon::Contrast, invert_tip).clicked()
+                    } else {
+                        icon_btn(ui, pal, Icon::Contrast, invert_tip, false).clicked()
+                    };
+                    if invert_clicked {
+                        self.config.preview_page_mode = if invert_active {
+                            studio_ui::widgets::DocumentPreviewMode::Light
+                        } else {
+                            studio_ui::widgets::DocumentPreviewMode::Invert
+                        };
                         self.config.save();
                     }
 
@@ -396,12 +414,18 @@ impl TypstStudioApp {
         let (viewport_rect, canvas_resp) =
             ui.allocate_exact_size(Vec2::new(inner_w, inner_h), Sense::click_and_drag());
 
-        let textures = if self.config.preview_dark_page
-            && self.preview_dark_textures.len() == self.preview_textures.len()
-        {
-            &self.preview_dark_textures
-        } else {
-            &self.preview_textures
+        let textures = match self.config.preview_page_mode {
+            studio_ui::widgets::DocumentPreviewMode::Dark
+                if self.preview_dark_textures.len() == self.preview_textures.len() =>
+            {
+                &self.preview_dark_textures
+            }
+            studio_ui::widgets::DocumentPreviewMode::Invert
+                if self.preview_invert_textures.len() == self.preview_textures.len() =>
+            {
+                &self.preview_invert_textures
+            }
+            _ => &self.preview_textures,
         };
 
         let pad = 14.0_f32;
@@ -472,12 +496,25 @@ impl TypstStudioApp {
             )
         });
 
-        let pointer_in_canvas = hover_pos.is_some_and(|p| viewport_rect.contains(p));
-        let cur_zoom = if self.preview_fit_width {
-            1.0
-        } else {
-            self.preview_zoom
+        let pointer_in_canvas = canvas_resp.hovered();
+        let first_aspect = textures
+            .first()
+            .map(|tex| {
+                let ts = tex.resolution_vec2();
+                if ts.x > 0.0 { ts.y / ts.x } else { 1.414 }
+            })
+            .unwrap_or(1.414);
+        let fit_height_zoom =
+            (((inner_h - pad * 2.0).max(80.0)) / (base_w * first_aspect).max(1.0)).clamp(0.25, 4.0);
+        let resolve_zoom = |fit_mode: ZoomFitMode, z: f32| -> f32 {
+            match fit_mode {
+                ZoomFitMode::FitWidth => 1.0,
+                ZoomFitMode::FitHeight => fit_height_zoom,
+                ZoomFitMode::Custom => z,
+            }
         };
+
+        let cur_zoom = resolve_zoom(self.preview_fit_mode, self.preview_zoom);
         let (_, old_content_w, old_content_h) = calc_layout(cur_zoom, textures);
 
         if pointer_in_canvas && ctrl_down {
@@ -490,7 +527,7 @@ impl TypstStudioApp {
                 let old_zoom = cur_zoom;
                 let factor = if z_delta > 0.0 { 1.12 } else { 1.0 / 1.12 };
                 let new_zoom = (old_zoom * factor).clamp(0.25, 4.0);
-                self.preview_fit_width = false;
+                self.preview_fit_mode = ZoomFitMode::Custom;
                 self.preview_zoom = new_zoom;
 
                 if let Some(mpos) = hover_pos {
@@ -522,32 +559,24 @@ impl TypstStudioApp {
             self.preview_scroll.y -= wheel_px.y;
         }
 
-        if (space_down && pointer_in_canvas && primary_pressed)
-            || (middle_down && pointer_in_canvas)
-        {
-            self.preview_panning = true;
-        }
-        if (!space_down || !primary_down) && !middle_down {
-            self.preview_panning = false;
-        }
-
-        if self.preview_panning {
+        // Navegación con cursor de manito por defecto (arrastrar con botón izquierdo o central)
+        let _ = (space_down, primary_pressed, primary_down, middle_down);
+        let dragging_pan = canvas_resp.dragged_by(egui::PointerButton::Primary)
+            || canvas_resp.dragged_by(egui::PointerButton::Middle);
+        self.preview_panning = dragging_pan;
+        if dragging_pan {
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
             if pointer_delta != Vec2::ZERO {
                 self.preview_scroll -= pointer_delta;
             }
-        } else if space_down && pointer_in_canvas {
+        } else if pointer_in_canvas {
             ui.ctx().set_cursor_icon(CursorIcon::Grab);
-        } else if canvas_resp.dragged_by(egui::PointerButton::Middle) {
-            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
-            self.preview_scroll -= pointer_delta;
         }
 
-        let eff_zoom = if self.preview_fit_width {
-            1.0
-        } else {
-            self.preview_zoom
-        };
+        let eff_zoom = resolve_zoom(self.preview_fit_mode, self.preview_zoom);
+        if self.preview_fit_mode == ZoomFitMode::FitHeight {
+            self.preview_zoom = eff_zoom;
+        }
         let (page_sizes, content_w, content_h) = calc_layout(eff_zoom, textures);
         let max_scroll_x = (content_w - inner_w).max(0.0);
         let max_scroll_y = (content_h - inner_h).max(0.0);
