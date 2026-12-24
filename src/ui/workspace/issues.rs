@@ -123,7 +123,6 @@ impl TypstStudioApp {
         }
 
         let mut jump_target: Option<(Option<String>, usize, usize)> = None;
-        let avail = ui.available_size();
 
         egui::Frame::new()
             .fill(pal.surface)
@@ -131,24 +130,18 @@ impl TypstStudioApp {
             .corner_radius(CornerRadius::same(8))
             .inner_margin(Margin::same(8))
             .show(ui, |ui| {
-                ui.set_min_size(Vec2::new(
-                    (avail.x - 16.0).max(160.0),
-                    (avail.y - 16.0).max(120.0),
-                ));
-                ui.set_max_size(Vec2::new(
-                    (avail.x - 16.0).max(160.0),
-                    (avail.y - 16.0).max(120.0),
-                ));
+                let inner = ui.available_size();
+                let sz = Vec2::new(inner.x.max(80.0), inner.y.max(80.0));
+                ui.set_min_size(sz);
+                ui.set_max_size(sz);
 
                 ScrollArea::vertical()
                     .id_salt("typst_issues_scroll")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 8.0;
-                        let card_w = ui.available_width();
-
                         for diag in &filtered {
-                            if render_diagnostic_card(ui, pal, diag, card_w, is_es) {
+                            if render_diagnostic_card(ui, pal, diag, is_es) {
                                 let line = diag.line.unwrap_or(1);
                                 let col = diag.column.unwrap_or(1);
                                 jump_target = Some((diag.file.clone(), line, col));
@@ -173,7 +166,6 @@ fn render_diagnostic_card(
     ui: &mut egui::Ui,
     pal: &ThemePalette,
     diag: &TypstDiagnostic,
-    w: f32,
     is_es: bool,
 ) -> bool {
     let (accent, bg, border, icon, sev_label) = match diag.severity {
@@ -207,7 +199,7 @@ fn render_diagnostic_card(
         .corner_radius(CornerRadius::same(8))
         .inner_margin(Margin::same(10))
         .show(ui, |ui| {
-            ui.set_width((w - 20.0).max(120.0));
+            ui.set_width(ui.available_width().max(80.0));
             ui.spacing_mut().item_spacing.y = 4.0;
 
             ui.horizontal(|ui| {

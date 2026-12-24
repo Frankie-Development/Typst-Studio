@@ -74,21 +74,16 @@ impl TypstStudioApp {
         let items = self.outline_items.clone();
         let mut jump_target: Option<(String, usize)> = None;
 
-        let avail = ui.available_size();
         egui::Frame::new()
             .fill(pal.surface)
             .stroke(Stroke::new(1.0, pal.outline))
             .corner_radius(CornerRadius::same(8))
             .inner_margin(Margin::same(8))
             .show(ui, |ui| {
-                ui.set_min_size(Vec2::new(
-                    (avail.x - 16.0).max(160.0),
-                    (avail.y - 16.0).max(120.0),
-                ));
-                ui.set_max_size(Vec2::new(
-                    (avail.x - 16.0).max(160.0),
-                    (avail.y - 16.0).max(120.0),
-                ));
+                let inner = ui.available_size();
+                let sz = Vec2::new(inner.x.max(80.0), inner.y.max(80.0));
+                ui.set_min_size(sz);
+                ui.set_max_size(sz);
 
                 ScrollArea::vertical()
                     .id_salt("typst_outline_scroll")

@@ -4567,7 +4567,7 @@ dependencies = [
 
 [[package]]
 name = "studio-ui"
-version = "0.18.3"
+version = "0.18.4"
 dependencies = [
  "color-picker",
  "date-picker",
@@ -5277,7 +5277,7 @@ dependencies = [
 
 [[package]]
 name = "typst-studio"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "eframe",

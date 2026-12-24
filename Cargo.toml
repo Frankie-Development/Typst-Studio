@@ -1,6 +1,6 @@
 [package]
 name = "typst-studio"
-version = "0.6.1"
+version = "0.6.2"
 edition = "2021"
 description = "Typst Studio — Editor nativo de Typst en tiempo real (HeroZaGa Studios)"
 authors = ["Frankie Technologies"]

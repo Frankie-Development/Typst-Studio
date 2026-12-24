@@ -779,8 +779,9 @@ fn render_project_tree_pane(
         .corner_radius(CornerRadius::same(8))
         .inner_margin(Margin::same(8))
         .show(ui, |ui| {
-            let iw = (size.x - 16.0).max(110.0);
-            let ih = (size.y - 16.0).max(100.0);
+            let inner = ui.available_size();
+            let iw = inner.x.max(80.0);
+            let ih = inner.y.max(80.0);
             ui.set_min_size(Vec2::new(iw, ih));
             ui.set_max_size(Vec2::new(iw, ih));
 
@@ -1026,8 +1027,9 @@ fn render_project_contents_pane(
         .corner_radius(CornerRadius::same(8))
         .inner_margin(Margin::same(10))
         .show(ui, |ui| {
-            let iw = (size.x - 20.0).max(140.0);
-            let ih = (size.y - 20.0).max(100.0);
+            let inner = ui.available_size();
+            let iw = inner.x.max(80.0);
+            let ih = inner.y.max(80.0);
             ui.set_min_size(Vec2::new(iw, ih));
             ui.set_max_size(Vec2::new(iw, ih));
 
@@ -1111,7 +1113,7 @@ fn render_project_contents_pane(
                         .corner_radius(CornerRadius::same(6))
                         .inner_margin(Margin::symmetric(10, 6))
                         .show(ui, |ui| {
-                            ui.set_width((iw - 20.0).max(80.0));
+                            ui.set_width(ui.available_width().max(60.0));
                             ui.label(
                                 RichText::new(if is_es {
                                     "Suelta aquí los archivos para importarlos a esta carpeta"

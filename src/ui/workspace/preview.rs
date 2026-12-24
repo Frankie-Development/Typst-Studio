@@ -6,7 +6,7 @@ use egui::{
     ScrollArea, Sense, Stroke, StrokeKind, Vec2,
 };
 use studio_ui::{
-    cap_center_offset_y, paint_icon, paint_two_line_centered, semibold,
+    cap_center_offset_y, card_frame, paint_icon, paint_two_line_centered, semibold,
     widgets::{
         icon_accent_btn, icon_btn, paint_divider, paint_spinner, paint_status_badge,
         small_secondary_btn,
@@ -48,25 +48,17 @@ fn export_format_desc(fmt: ExportFormat, is_es: bool) -> &'static str {
 }
 
 impl TypstStudioApp {
-    pub(crate) fn render_preview_panel(
-        &mut self,
-        ui: &mut egui::Ui,
-        pal: &ThemePalette,
-        w: f32,
-        h: f32,
-    ) {
+    pub(crate) fn render_preview_panel(&mut self, ui: &mut egui::Ui, pal: &ThemePalette) {
         let is_es = self.config.lang == StudioLang::Es;
         let has_project = self.active_project_id.is_some();
 
-        egui::Frame::new()
-            .fill(pal.surface_card)
-            .stroke(Stroke::new(1.0, pal.outline))
-            .corner_radius(CornerRadius::same(10))
-            .inner_margin(Margin::same(12))
-            .show(ui, |ui| {
-                ui.set_min_size(Vec2::new((w - 24.0).max(200.0), (h - 24.0).max(200.0)));
-                ui.set_max_size(Vec2::new((w - 24.0).max(200.0), (h - 24.0).max(200.0)));
-                ui.spacing_mut().item_spacing.y = 8.0;
+        card_frame(pal).show(ui, |ui| {
+            let card_inner = ui.available_size();
+            let cw = card_inner.x.max(120.0);
+            let ch = card_inner.y.max(120.0);
+            ui.set_min_size(Vec2::new(cw, ch));
+            ui.set_max_size(Vec2::new(cw, ch));
+            ui.spacing_mut().item_spacing.y = 8.0;
 
                 // Barra de herramientas de la vista previa (paridad exacta con RenderCV Studio)
                 ui.horizontal(|ui| {
@@ -204,18 +196,16 @@ impl TypstStudioApp {
 
                 paint_divider(ui, pal);
 
-                // Contenedor de vista previa
-                let canvas_h = ui.available_height().max(160.0);
-                let canvas_w = ui.available_width().max(180.0);
-
+                // Contenedor de vista previa (ocupa todo el espacio restante sin desbordar el borde)
                 egui::Frame::new()
                     .fill(pal.surface)
                     .stroke(Stroke::new(1.0, pal.outline))
                     .corner_radius(CornerRadius::same(8))
                     .inner_margin(Margin::same(10))
                     .show(ui, |ui| {
-                        let inner_w = (canvas_w - 20.0).max(160.0);
-                        let inner_h = (canvas_h - 20.0).max(140.0);
+                        let inner = ui.available_size();
+                        let inner_w = inner.x.max(80.0);
+                        let inner_h = inner.y.max(80.0);
                         ui.set_min_size(Vec2::new(inner_w, inner_h));
                         ui.set_max_size(Vec2::new(inner_w, inner_h));
 
@@ -272,7 +262,7 @@ impl TypstStudioApp {
                                     .corner_radius(CornerRadius::same(6))
                                     .inner_margin(Margin::symmetric(10, 6))
                                     .show(ui, |ui| {
-                                        ui.set_width((inner_w - 20.0).max(120.0));
+                                        ui.set_width(ui.available_width().max(80.0));
                                         ui.horizontal_wrapped(|ui| {
                                             ui.spacing_mut().item_spacing.x = 6.0;
                                             ui.label(

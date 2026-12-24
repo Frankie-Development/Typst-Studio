@@ -9,7 +9,7 @@ use super::{TypstStudioApp, WorkspaceMode};
 use eframe::egui;
 use egui::{CornerRadius, Margin, RichText, Stroke, Vec2};
 use studio_ui::{
-    semibold,
+    card_frame, semibold,
     widgets::{SplitOrientation, SplitPaneConfig, SplitPaneLayout},
     ThemePalette,
 };
@@ -39,11 +39,11 @@ impl TypstStudioApp {
             &split_cfg,
             Vec2::new(total_w, total_h),
         );
-        split.show_first(ui, |ui, rect| {
-            self.render_left_panel(ui, pal, rect.width(), rect.height());
+        split.show_first(ui, |ui, _rect| {
+            self.render_left_panel(ui, pal);
         });
-        split.show_second(ui, |ui, rect| {
-            self.render_preview_panel(ui, pal, rect.width(), rect.height());
+        split.show_second(ui, |ui, _rect| {
+            self.render_preview_panel(ui, pal);
         });
         self.config.split_ratio = ratio;
         if split.response.committed {
@@ -51,26 +51,22 @@ impl TypstStudioApp {
         }
     }
 
-    fn render_left_panel(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, w: f32, h: f32) {
-        egui::Frame::new()
-            .fill(pal.surface_card)
-            .stroke(Stroke::new(1.0, pal.outline))
-            .corner_radius(CornerRadius::same(10))
-            .inner_margin(Margin::same(12))
-            .show(ui, |ui| {
-                let iw = (w - 24.0).max(200.0);
-                let ih = (h - 24.0).max(200.0);
-                ui.set_min_size(Vec2::new(iw, ih));
-                ui.set_max_size(Vec2::new(iw, ih));
-                ui.spacing_mut().item_spacing.y = 8.0;
+    fn render_left_panel(&mut self, ui: &mut egui::Ui, pal: &ThemePalette) {
+        card_frame(pal).show(ui, |ui| {
+            let inner = ui.available_size();
+            let iw = inner.x.max(120.0);
+            let ih = inner.y.max(120.0);
+            ui.set_min_size(Vec2::new(iw, ih));
+            ui.set_max_size(Vec2::new(iw, ih));
+            ui.spacing_mut().item_spacing.y = 8.0;
 
-                match self.active_mode {
-                    WorkspaceMode::Editor => self.render_editor_mode(ui, pal),
-                    WorkspaceMode::Files => self.render_files_mode(ui, pal),
-                    WorkspaceMode::Outline => self.render_outline_mode(ui, pal),
-                    WorkspaceMode::Issues => self.render_issues_mode(ui, pal),
-                }
-            });
+            match self.active_mode {
+                WorkspaceMode::Editor => self.render_editor_mode(ui, pal),
+                WorkspaceMode::Files => self.render_files_mode(ui, pal),
+                WorkspaceMode::Outline => self.render_outline_mode(ui, pal),
+                WorkspaceMode::Issues => self.render_issues_mode(ui, pal),
+            }
+        });
     }
 
     pub(super) fn render_placeholder_body(
@@ -80,17 +76,16 @@ impl TypstStudioApp {
         title: &str,
         desc: &str,
     ) {
-        let avail = ui.available_size();
         egui::Frame::new()
             .fill(pal.surface)
             .stroke(Stroke::new(1.0, pal.outline))
             .corner_radius(CornerRadius::same(8))
             .inner_margin(Margin::same(16))
             .show(ui, |ui| {
-                ui.set_min_size(Vec2::new(
-                    (avail.x - 32.0).max(160.0),
-                    (avail.y - 32.0).max(120.0),
-                ));
+                let inner = ui.available_size();
+                let sz = Vec2::new(inner.x.max(80.0), inner.y.max(80.0));
+                ui.set_min_size(sz);
+                ui.set_max_size(sz);
                 ui.centered_and_justified(|ui| {
                     ui.vertical_centered(|ui| {
                         ui.label(
