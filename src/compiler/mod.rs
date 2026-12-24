@@ -58,6 +58,7 @@ pub enum WorkerRequest {
         main_file: String,
         overrides: HashMap<String, String>,
         pixel_per_pt: f32,
+        need_raster_pages: bool,
         thumb_path: Option<PathBuf>,
     },
     Export {
@@ -74,6 +75,7 @@ pub enum WorkerResponse {
     FontsReady,
     CompileReady {
         seq: u64,
+        svgs: Vec<String>,
         pages: Vec<ColorImage>,
         diagnostics: Vec<TypstDiagnostic>,
         outline: Vec<OutlineItem>,
@@ -155,6 +157,7 @@ fn handle_request(
             main_file,
             overrides,
             pixel_per_pt,
+            need_raster_pages,
             thumb_path,
         } => {
             let started = std::time::Instant::now();
@@ -188,18 +191,27 @@ fn handle_request(
 
             match warned.output {
                 Ok(doc) => {
-                    let scale = Scalar::new(f64::from(pixel_per_pt.clamp(0.75, 3.0)));
-                    let opts = RenderOptions {
-                        pixel_per_pt: scale,
+                    let svg_opts = SvgOptions::default();
+                    let mut svgs = Vec::with_capacity(doc.pages().len());
+                    let mut pages = if need_raster_pages {
+                        Vec::with_capacity(doc.pages().len())
+                    } else {
+                        Vec::new()
+                    };
+                    let raster_opts = RenderOptions {
+                        pixel_per_pt: Scalar::new(f64::from(pixel_per_pt.clamp(0.75, 3.0))),
                         render_bleed: false,
                     };
-                    let mut pages = Vec::with_capacity(doc.pages().len());
                     let mut thumb_updated = false;
 
                     for (idx, page) in doc.pages().iter().enumerate() {
-                        let pixmap = typst_render::render(page, &opts);
-                        let size = [pixmap.width() as usize, pixmap.height() as usize];
-                        pages.push(ColorImage::from_rgba_premultiplied(size, pixmap.data()));
+                        svgs.push(typst_svg::svg(page, &svg_opts));
+
+                        if need_raster_pages {
+                            let pixmap = typst_render::render(page, &raster_opts);
+                            let size = [pixmap.width() as usize, pixmap.height() as usize];
+                            pages.push(ColorImage::from_rgba_premultiplied(size, pixmap.data()));
+                        }
 
                         if idx == 0 {
                             if let Some(ref tp) = thumb_path {
@@ -219,6 +231,7 @@ fn handle_request(
 
                     let _ = res_tx.send(WorkerResponse::CompileReady {
                         seq,
+                        svgs,
                         pages,
                         diagnostics,
                         outline,

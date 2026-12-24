@@ -1,6 +1,6 @@
 [package]
 name = "typst-studio"
-version = "0.5.1"
+version = "0.6.0"
 edition = "2021"
 description = "Typst Studio — Editor nativo de Typst en tiempo real (HeroZaGa Studios)"
 authors = ["Frankie Technologies"]
@@ -25,6 +25,9 @@ typst-pdf = "0.15.1"
 typst-render = "0.15.1"
 typst-svg = "0.15.1"
 typst-syntax = "0.15.1"
+
+[target.'cfg(windows)'.dependencies]
+wry = { version = "0.58", default-features = false }
 
 [build-dependencies]
 studio-build = { path = "../../TEMPLATES/studio-build" }

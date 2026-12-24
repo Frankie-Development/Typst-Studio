@@ -1,0 +1,658 @@
+//! Visor vectorial WebView2 (SVG nativo) para la vista previa de Typst Studio,
+//! modelado sobre el visor vectorial de RenderCV Studio:
+//! - Renderizado SVG 100% vectorial y nítido a cualquier nivel de zoom (25% – 400%).
+//! - `Ctrl+Rueda`: zoom alrededor del cursor sincronizado con la barra de herramientas.
+//! - `Shift+Rueda`: desplazamiento horizontal.
+//! - `Espacio + arrastrar` (o botón central): paneo libre.
+//! - Modo página oscura mediante filtro CSS preservando imágenes embebidas.
+//! - Reenvío de atajos `Ctrl+Z`, `Ctrl+Shift+Z`, `Ctrl+Y`, `Ctrl+S`, `Ctrl+P` al editor
+//!   para que funcionen incluso después de interactuar con la vista previa.
+//! - Aviso (toast) sincronizado dentro del propio DOM para no quedar oculto tras el WebView2.
+
+use egui::{Color32, Rect};
+
+#[derive(Clone, Debug)]
+pub enum WebViewEvent {
+    ZoomChanged(f32),
+    Undo,
+    Redo,
+    Save,
+    ToggleProjects,
+}
+
+#[cfg(windows)]
+use std::sync::{Arc, Mutex};
+
+#[cfg(windows)]
+use wry::{
+    dpi::{PhysicalPosition, PhysicalSize, Position, Size},
+    Rect as WryRect, WebContext, WebView, WebViewBuilder,
+};
+
+#[cfg(windows)]
+pub struct PreviewWebViewHost {
+    web_context: Option<WebContext>,
+    webview: Option<WebView>,
+    init_failed: bool,
+    last_svg_seq: u64,
+    last_bounds: Option<(i32, i32, u32, u32)>,
+    last_visible: bool,
+    last_theme: Option<(Color32, Color32)>,
+    last_zoom: f32,
+    last_fit_width: bool,
+    last_dark_page: bool,
+    last_toast: Option<(String, Color32, Color32, Color32)>,
+    events: Arc<Mutex<Vec<WebViewEvent>>>,
+}
+
+#[cfg(windows)]
+impl Default for PreviewWebViewHost {
+    fn default() -> Self {
+        Self {
+            web_context: None,
+            webview: None,
+            init_failed: false,
+            last_svg_seq: 0,
+            last_bounds: None,
+            last_visible: false,
+            last_theme: None,
+            last_zoom: 1.0,
+            last_fit_width: true,
+            last_dark_page: false,
+            last_toast: None,
+            events: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+}
+
+#[cfg(windows)]
+impl PreviewWebViewHost {
+    pub fn init_failed(&self) -> bool {
+        self.init_failed
+    }
+
+    pub fn is_svg_visible(&self) -> bool {
+        self.webview.is_some() && self.last_visible
+    }
+
+    pub fn drain_events(&mut self) -> Vec<WebViewEvent> {
+        if let Ok(mut guard) = self.events.lock() {
+            std::mem::take(&mut *guard)
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub fn apply_theme_now(&mut self, bg: Color32, outline: Color32) {
+        if self.last_theme == Some((bg, outline)) {
+            return;
+        }
+        if let Some(wv) = &self.webview {
+            let _ = wv.set_background_color((bg.r(), bg.g(), bg.b(), 255));
+            let bg_hex = format!("#{:02X}{:02X}{:02X}", bg.r(), bg.g(), bg.b());
+            let bd_hex = format!("#{:02X}{:02X}{:02X}", outline.r(), outline.g(), outline.b());
+            let _ = wv.evaluate_script(&format!(
+                "if(window.__setTheme)window.__setTheme('{bg_hex}','{bd_hex}');"
+            ));
+            self.last_theme = Some((bg, outline));
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn sync(
+        &mut self,
+        frame: &eframe::Frame,
+        ctx: &egui::Context,
+        visible: bool,
+        logical_rect: Option<Rect>,
+        svgs: &[String],
+        svg_seq: u64,
+        bg: Color32,
+        outline: Color32,
+        zoom: f32,
+        fit_width: bool,
+        dark_page: bool,
+    ) {
+        if self.init_failed {
+            return;
+        }
+
+        let Some(rect) = logical_rect else {
+            self.set_hidden();
+            return;
+        };
+
+        if !visible
+            || svgs.is_empty()
+            || !rect.is_positive()
+            || rect.width() < 20.0
+            || rect.height() < 20.0
+        {
+            self.set_hidden();
+            return;
+        }
+
+        let ppp = ctx.pixels_per_point().max(1.0);
+        let px_x = (rect.min.x * ppp).round() as i32;
+        let px_y = (rect.min.y * ppp).round() as i32;
+        let px_w = (rect.width() * ppp).round().max(1.0) as u32;
+        let px_h = (rect.height() * ppp).round().max(1.0) as u32;
+        let bounds_tuple = (px_x, px_y, px_w, px_h);
+
+        let wry_rect = WryRect {
+            position: Position::Physical(PhysicalPosition::new(px_x, px_y)),
+            size: Size::Physical(PhysicalSize::new(px_w, px_h)),
+        };
+
+        if self.webview.is_none() {
+            let data_dir = std::env::temp_dir().join("typst_studio_webview2");
+            let _ = std::fs::create_dir_all(&data_dir);
+            if self.web_context.is_none() {
+                self.web_context = Some(WebContext::new(Some(data_dir)));
+            }
+            let wc = self.web_context.as_mut().unwrap();
+
+            let events_sink = Arc::clone(&self.events);
+            let repainter = ctx.clone();
+            let html = build_viewer_html(bg, outline, svgs, zoom, fit_width, dark_page);
+
+            let builder = WebViewBuilder::new_with_web_context(wc)
+                .with_bounds(wry_rect)
+                .with_visible(true)
+                .with_focused(false)
+                .with_background_color((bg.r(), bg.g(), bg.b(), 255))
+                .with_ipc_handler(move |req| {
+                    let body = req.body();
+                    let ev = if let Some(rest) = body.strip_prefix("zoom:") {
+                        rest.parse::<f32>().ok().map(WebViewEvent::ZoomChanged)
+                    } else {
+                        match body.as_str() {
+                            "cmd:undo" => Some(WebViewEvent::Undo),
+                            "cmd:redo" => Some(WebViewEvent::Redo),
+                            "cmd:save" => Some(WebViewEvent::Save),
+                            "cmd:projects" => Some(WebViewEvent::ToggleProjects),
+                            _ => None,
+                        }
+                    };
+                    if let Some(ev) = ev {
+                        if let Ok(mut guard) = events_sink.lock() {
+                            guard.push(ev);
+                        }
+                        repainter.request_repaint_of(egui::ViewportId::ROOT);
+                    }
+                })
+                .with_html(html);
+
+            match builder.build_as_child(frame) {
+                Ok(wv) => {
+                    let _ = wv.focus_parent();
+                    self.webview = Some(wv);
+                    self.last_svg_seq = svg_seq;
+                    self.last_bounds = Some(bounds_tuple);
+                    self.last_visible = true;
+                    self.last_theme = Some((bg, outline));
+                    self.last_zoom = zoom;
+                    self.last_fit_width = fit_width;
+                    self.last_dark_page = dark_page;
+                }
+                Err(_) => {
+                    self.init_failed = true;
+                }
+            }
+            return;
+        }
+
+        if let Some(wv) = &self.webview {
+            if self.last_bounds != Some(bounds_tuple) {
+                let _ = wv.set_bounds(wry_rect);
+                self.last_bounds = Some(bounds_tuple);
+            }
+
+            if self.last_theme != Some((bg, outline)) {
+                let _ = wv.set_background_color((bg.r(), bg.g(), bg.b(), 255));
+                let bg_hex = format!("#{:02X}{:02X}{:02X}", bg.r(), bg.g(), bg.b());
+                let bd_hex = format!("#{:02X}{:02X}{:02X}", outline.r(), outline.g(), outline.b());
+                let _ = wv.evaluate_script(&format!(
+                    "if(window.__setTheme)window.__setTheme('{bg_hex}','{bd_hex}');"
+                ));
+                self.last_theme = Some((bg, outline));
+            }
+
+            if self.last_svg_seq != svg_seq {
+                if let Ok(json) = serde_json::to_string(svgs) {
+                    let _ = wv.evaluate_script(&format!(
+                        "if(window.__setPages)window.__setPages({json});"
+                    ));
+                }
+                self.last_svg_seq = svg_seq;
+            }
+
+            if self.last_fit_width != fit_width || (self.last_zoom - zoom).abs() > 0.005 {
+                let _ = wv.evaluate_script(&format!(
+                    "if(window.__setZoom)window.__setZoom({:.4},{});",
+                    zoom.clamp(0.25, 4.0),
+                    if fit_width { "true" } else { "false" }
+                ));
+                self.last_zoom = zoom;
+                self.last_fit_width = fit_width;
+            }
+
+            if self.last_dark_page != dark_page {
+                let _ = wv.evaluate_script(&format!(
+                    "if(window.__setDarkPage)window.__setDarkPage({});",
+                    if dark_page { "true" } else { "false" }
+                ));
+                self.last_dark_page = dark_page;
+            }
+
+            if !self.last_visible {
+                let _ = wv.set_visible(true);
+                self.last_visible = true;
+            }
+
+            // Devolver foco de teclado al HWND padre (egui) al hacer clic fuera del WebView
+            // o cuando un TextEdit de egui solicita teclado.
+            let clicked_outside_wv = ctx.input(|i| {
+                i.pointer.any_pressed()
+                    && i.pointer
+                        .interact_pos()
+                        .is_some_and(|p| !rect.contains(p))
+            });
+            if clicked_outside_wv || ctx.egui_wants_keyboard_input() {
+                let _ = wv.focus_parent();
+            }
+        }
+    }
+
+    pub fn sync_toast(&mut self, toast: Option<(&str, Color32, Color32, Color32)>) {
+        if !self.is_svg_visible() {
+            return;
+        }
+        let next = toast.map(|(msg, bg, border, fg)| (msg.to_string(), bg, border, fg));
+        if self.last_toast == next {
+            return;
+        }
+        if let Some(wv) = &self.webview {
+            match &next {
+                Some((msg, bg, border, fg)) => {
+                    let msg_json =
+                        serde_json::to_string(msg).unwrap_or_else(|_| "\"\"".to_string());
+                    let bg_hex = format!("#{:02X}{:02X}{:02X}", bg.r(), bg.g(), bg.b());
+                    let bd_hex = format!("#{:02X}{:02X}{:02X}", border.r(), border.g(), border.b());
+                    let fg_hex = format!("#{:02X}{:02X}{:02X}", fg.r(), fg.g(), fg.b());
+                    let _ = wv.evaluate_script(&format!(
+                        "if(window.__setToast)window.__setToast({msg_json},'{bg_hex}','{bd_hex}','{fg_hex}');"
+                    ));
+                }
+                None => {
+                    let _ = wv.evaluate_script("if(window.__setToast)window.__setToast(null);");
+                }
+            }
+            self.last_toast = next;
+        }
+    }
+
+    fn set_hidden(&mut self) {
+        if let Some(wv) = &self.webview {
+            if self.last_visible {
+                let _ = wv.set_visible(false);
+                let _ = wv.focus_parent();
+                self.last_visible = false;
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn build_viewer_html(
+    bg: Color32,
+    outline: Color32,
+    initial_svgs: &[String],
+    zoom: f32,
+    fit_width: bool,
+    dark_page: bool,
+) -> String {
+    let bg_hex = format!("#{:02X}{:02X}{:02X}", bg.r(), bg.g(), bg.b());
+    let bd_hex = format!("#{:02X}{:02X}{:02X}", outline.r(), outline.g(), outline.b());
+    let initial_json = serde_json::to_string(initial_svgs).unwrap_or_else(|_| "[]".to_string());
+    let fit_str = if fit_width { "true" } else { "false" };
+    let dark_cls = if dark_page { "dark-page" } else { "" };
+    let z = zoom.clamp(0.25, 4.0);
+
+    format!(
+        r#"<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root {{
+    --bg: {bg_hex};
+    --border: {bd_hex};
+  }}
+  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  html, body {{
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg);
+    user-select: text;
+  }}
+  #viewport {{
+    width: 100%;
+    height: 100%;
+    overflow: auto;
+    padding: 12px;
+    background: var(--bg);
+  }}
+  #viewport.grab {{ cursor: grab; user-select: none; }}
+  #viewport.grabbing {{ cursor: grabbing; user-select: none; }}
+  #viewport::-webkit-scrollbar {{ width: 8px; height: 8px; }}
+  #viewport::-webkit-scrollbar-track {{ background: transparent; }}
+  #viewport::-webkit-scrollbar-corner {{ background: transparent; }}
+  #viewport::-webkit-scrollbar-thumb {{
+    background: rgba(140, 140, 140, 0.38);
+    border-radius: 4px;
+  }}
+  #viewport::-webkit-scrollbar-thumb:hover {{
+    background: rgba(140, 140, 140, 0.62);
+  }}
+  #pages {{
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    min-width: fit-content;
+    width: 100%;
+  }}
+  .page {{
+    background: #ffffff;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.22);
+    overflow: hidden;
+    flex-shrink: 0;
+  }}
+  .page > svg {{
+    display: block;
+    width: 100%;
+    height: auto;
+  }}
+  #pages.dark-page .page {{
+    background: #080808;
+  }}
+  #pages.dark-page .page > svg {{
+    background: #ffffff;
+    filter: invert(0.95) hue-rotate(180deg) contrast(1.04);
+  }}
+  #pages.dark-page .page > svg image,
+  #pages.dark-page .page img {{
+    filter: invert(1) hue-rotate(180deg);
+  }}
+  #ts-toast {{
+    position: fixed;
+    right: 18px;
+    bottom: 18px;
+    max-width: min(340px, calc(100% - 36px));
+    padding: 8px 12px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    font-size: 12px;
+    line-height: 1.38;
+    word-break: break-word;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+    pointer-events: none;
+    user-select: none;
+    z-index: 9999;
+    display: none;
+  }}
+</style>
+</head>
+<body>
+<div id="viewport"><div id="pages" class="{dark_cls}"></div></div>
+<div id="ts-toast"></div>
+<script>
+(function() {{
+  const vp = document.getElementById('viewport');
+  const pagesEl = document.getElementById('pages');
+  const toastEl = document.getElementById('ts-toast');
+  let zoom = {z:.4};
+  let fitWidth = {fit_str};
+
+  function calcPageWidth() {{
+    const base = Math.max(200, vp.clientWidth - 28);
+    return fitWidth ? base : Math.round(base * zoom);
+  }}
+
+  function applyPageSizes(anchorClientX, anchorClientY, oldW) {{
+    const newW = calcPageWidth();
+    const children = pagesEl.children;
+    for (let i = 0; i < children.length; i++) {{
+      children[i].style.width = newW + 'px';
+    }}
+    if (oldW && oldW > 0 && anchorClientX !== undefined) {{
+      const ratio = newW / oldW;
+      const rect = vp.getBoundingClientRect();
+      const relX = anchorClientX - rect.left;
+      const relY = anchorClientY - rect.top;
+      vp.scrollLeft = Math.max(0, (vp.scrollLeft + relX) * ratio - relX);
+      vp.scrollTop = Math.max(0, (vp.scrollTop + relY) * ratio - relY);
+    }}
+  }}
+
+  window.__setTheme = function(bg, border) {{
+    document.documentElement.style.setProperty('--bg', bg);
+    document.documentElement.style.setProperty('--border', border);
+    document.documentElement.style.background = bg;
+    document.body.style.background = bg;
+    vp.style.background = bg;
+  }};
+
+  window.__setZoom = function(z, fit) {{
+    const oldW = calcPageWidth();
+    zoom = Math.max(0.25, Math.min(4.0, z));
+    fitWidth = !!fit;
+    const rect = vp.getBoundingClientRect();
+    applyPageSizes(rect.left + rect.width * 0.5, rect.top + rect.height * 0.5, oldW);
+  }};
+
+  window.__setDarkPage = function(enabled) {{
+    pagesEl.classList.toggle('dark-page', !!enabled);
+  }};
+
+  window.__setPages = function(svgs) {{
+    const sl = vp.scrollLeft;
+    const st = vp.scrollTop;
+    const pw = calcPageWidth();
+
+    while (pagesEl.children.length > svgs.length) {{
+      pagesEl.removeChild(pagesEl.lastChild);
+    }}
+    for (let i = 0; i < svgs.length; i++) {{
+      let div = pagesEl.children[i];
+      if (!div) {{
+        div = document.createElement('div');
+        div.className = 'page';
+        pagesEl.appendChild(div);
+      }}
+      div.style.width = pw + 'px';
+      if (div.innerHTML !== svgs[i]) {{
+        div.innerHTML = svgs[i];
+      }}
+    }}
+    vp.scrollLeft = sl;
+    vp.scrollTop = st;
+  }};
+
+  // Ctrl+Wheel = zoom alrededor del cursor; Shift+Wheel = scroll horizontal
+  vp.addEventListener('wheel', function(e) {{
+    if (e.ctrlKey || e.metaKey) {{
+      e.preventDefault();
+      const oldW = calcPageWidth();
+      if (fitWidth) {{
+        fitWidth = false;
+        zoom = 1.0;
+      }}
+      const factor = e.deltaY < 0 ? 1.12 : (1 / 1.12);
+      zoom = Math.max(0.25, Math.min(4.0, zoom * factor));
+      applyPageSizes(e.clientX, e.clientY, oldW);
+      if (window.ipc) {{
+        window.ipc.postMessage('zoom:' + zoom.toFixed(4));
+      }}
+    }} else if (e.shiftKey) {{
+      e.preventDefault();
+      const delta = Math.abs(e.deltaX) > 0.5 ? e.deltaX : e.deltaY;
+      vp.scrollLeft += delta;
+    }}
+  }}, {{ passive: false }});
+
+  // Espacio + arrastrar (o botón central) = paneo libre
+  // + Reenvío de Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y / Ctrl+S / Ctrl+P al editor
+  let spaceDown = false;
+  let dragging = false;
+  let lastX = 0, lastY = 0;
+
+  window.addEventListener('keydown', function(e) {{
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && !e.altKey) {{
+      const k = (e.key || '').toLowerCase();
+      if (k === 'z' && e.shiftKey) {{
+        e.preventDefault();
+        if (window.ipc) window.ipc.postMessage('cmd:redo');
+        return;
+      }}
+      if (k === 'y' && !e.shiftKey) {{
+        e.preventDefault();
+        if (window.ipc) window.ipc.postMessage('cmd:redo');
+        return;
+      }}
+      if (k === 'z' && !e.shiftKey) {{
+        e.preventDefault();
+        if (window.ipc) window.ipc.postMessage('cmd:undo');
+        return;
+      }}
+      if (k === 's') {{
+        e.preventDefault();
+        if (window.ipc) window.ipc.postMessage('cmd:save');
+        return;
+      }}
+      if (k === 'p') {{
+        e.preventDefault();
+        if (window.ipc) window.ipc.postMessage('cmd:projects');
+        return;
+      }}
+    }}
+    if (e.code === 'Space' || e.key === ' ') {{
+      e.preventDefault();
+      if (!e.repeat) {{
+        spaceDown = true;
+        if (!dragging) vp.classList.add('grab');
+      }}
+    }}
+  }}, {{ capture: true }});
+
+  window.addEventListener('keyup', function(e) {{
+    if (e.code === 'Space' || e.key === ' ') {{
+      e.preventDefault();
+      spaceDown = false;
+      dragging = false;
+      vp.classList.remove('grab', 'grabbing');
+    }}
+  }}, {{ capture: true }});
+  window.addEventListener('blur', function() {{
+    spaceDown = false;
+    dragging = false;
+    vp.classList.remove('grab', 'grabbing');
+  }});
+
+  vp.addEventListener('mousedown', function(e) {{
+    if ((spaceDown && e.button === 0) || e.button === 1) {{
+      e.preventDefault();
+      dragging = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      vp.classList.remove('grab');
+      vp.classList.add('grabbing');
+    }}
+  }});
+  window.addEventListener('mousemove', function(e) {{
+    if (!dragging) return;
+    const dx = e.clientX - lastX;
+    const dy = e.clientY - lastY;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    vp.scrollLeft -= dx;
+    vp.scrollTop -= dy;
+  }});
+  window.addEventListener('mouseup', function() {{
+    if (!dragging) return;
+    dragging = false;
+    vp.classList.remove('grabbing');
+    if (spaceDown) vp.classList.add('grab');
+  }});
+
+  window.addEventListener('resize', function() {{
+    if (fitWidth) applyPageSizes();
+  }});
+
+  window.__setToast = function(msg, bg, border, fg) {{
+    if (!toastEl) return;
+    if (!msg) {{
+      toastEl.style.display = 'none';
+      toastEl.textContent = '';
+      return;
+    }}
+    toastEl.textContent = msg;
+    toastEl.style.background = bg || '#1f232b';
+    toastEl.style.borderColor = border || '#3b82f6';
+    toastEl.style.color = fg || '#f3f4f6';
+    toastEl.style.display = 'block';
+  }};
+
+  window.__setPages({initial_json});
+}})();
+</script>
+</body>
+</html>"#
+    )
+}
+
+#[cfg(not(windows))]
+#[derive(Default)]
+pub struct PreviewWebViewHost;
+
+#[cfg(not(windows))]
+impl PreviewWebViewHost {
+    pub fn init_failed(&self) -> bool {
+        true
+    }
+
+    pub fn is_svg_visible(&self) -> bool {
+        false
+    }
+
+    pub fn drain_events(&mut self) -> Vec<WebViewEvent> {
+        Vec::new()
+    }
+
+    pub fn apply_theme_now(&mut self, _bg: Color32, _outline: Color32) {}
+
+    pub fn sync_toast(&mut self, _toast: Option<(&str, Color32, Color32, Color32)>) {}
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn sync(
+        &mut self,
+        _frame: &eframe::Frame,
+        _ctx: &egui::Context,
+        _visible: bool,
+        _logical_rect: Option<Rect>,
+        _svgs: &[String],
+        _svg_seq: u64,
+        _bg: Color32,
+        _outline: Color32,
+        _zoom: f32,
+        _fit_width: bool,
+        _dark_page: bool,
+    ) {
+    }
+}

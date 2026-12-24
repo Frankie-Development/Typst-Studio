@@ -1,4 +1,5 @@
 mod options;
+mod pdf_webview;
 mod projects_modal;
 mod shell;
 mod workspace;
@@ -12,7 +13,8 @@ use crate::storage::thumbs::ThumbnailCache;
 use crate::storage::WorkspaceStore;
 use crate::APP_TITLE;
 use eframe::egui;
-use egui::{ColorImage, Margin, Stroke, TextureHandle, TextureOptions, Vec2};
+use egui::{ColorImage, Margin, Rect, Stroke, TextureHandle, TextureOptions, Vec2};
+use pdf_webview::{PreviewWebViewHost, WebViewEvent};
 use projects_modal::ProjectsModalState;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -60,7 +62,7 @@ pub struct TypstStudioApp {
     pub(crate) last_edit_at: Option<Instant>,
     pub(crate) thumb_cache: ThumbnailCache,
 
-    // Motor embebido Typst
+    // Motor embebido Typst + vista previa vectorial WebView2
     pub(crate) compiler_worker: TypstWorker,
     pub(crate) compiler_fonts_ready: bool,
     pub(crate) compile_seq: u64,
@@ -68,13 +70,24 @@ pub struct TypstStudioApp {
     pub(crate) preview_compiling: bool,
     pub(crate) preview_has_errors: bool,
     pub(crate) last_compile_ms: u128,
+    pub(crate) preview_webview: PreviewWebViewHost,
+    pub(crate) webview_available: bool,
+    pub(crate) preview_svgs: Vec<String>,
+    pub(crate) preview_svg_seq: u64,
+    pub(crate) preview_viewport_rect: Option<Rect>,
     pub(crate) preview_textures: Vec<TextureHandle>,
     pub(crate) preview_dark_textures: Vec<TextureHandle>,
     pub(crate) diagnostics: Vec<TypstDiagnostic>,
     pub(crate) outline_items: Vec<OutlineItem>,
     pub(crate) exporting: bool,
 
-    // Estado de los 4 paneles del workspace (Fase 5)
+    // Menú flotante de exportación (viewport independiente sobre WebView2)
+    pub(crate) preview_export_menu_open: bool,
+    pub(crate) preview_export_menu_anchor: Option<Rect>,
+    pub(crate) preview_export_menu_stage: u8,
+    pub(crate) preview_export_menu_toggled: bool,
+
+    // Estado de los 4 paneles del workspace
     pub(crate) active_mode: WorkspaceMode,
     pub(crate) sidebar: SidebarState,
     pub(crate) options_win: OptionsWindowState,
@@ -92,6 +105,8 @@ pub struct TypstStudioApp {
     pub(crate) active_file_name: String,
     pub(crate) preview_fit_width: bool,
     pub(crate) preview_zoom: f32,
+    pub(crate) preview_scroll: Vec2,
+    pub(crate) preview_panning: bool,
     pub(crate) files_show_tree: bool,
     pub(crate) files_grid_view: bool,
     pub(crate) issues_count: usize,
@@ -180,11 +195,20 @@ impl TypstStudioApp {
             preview_compiling: false,
             preview_has_errors: false,
             last_compile_ms: 0,
+            preview_webview: PreviewWebViewHost::default(),
+            webview_available: cfg!(windows),
+            preview_svgs: Vec::new(),
+            preview_svg_seq: 0,
+            preview_viewport_rect: None,
             preview_textures: Vec::new(),
             preview_dark_textures: Vec::new(),
             diagnostics: Vec::new(),
             outline_items: Vec::new(),
             exporting: false,
+            preview_export_menu_open: false,
+            preview_export_menu_anchor: None,
+            preview_export_menu_stage: 0,
+            preview_export_menu_toggled: false,
             active_mode: WorkspaceMode::Editor,
             sidebar: SidebarState::default(),
             options_win: OptionsWindowState::with_sidebar_compact(options_sidebar_compact),
@@ -200,6 +224,8 @@ impl TypstStudioApp {
             active_file_name,
             preview_fit_width: true,
             preview_zoom: 1.0,
+            preview_scroll: Vec2::ZERO,
+            preview_panning: false,
             files_show_tree: true,
             files_grid_view: false,
             issues_count: 0,
@@ -245,8 +271,11 @@ impl TypstStudioApp {
             self.last_edit_at = None;
             self.files_ui.reset_for_project();
             self.pending_jump_line = None;
+            self.preview_svgs.clear();
+            self.preview_svg_seq = self.preview_svg_seq.wrapping_add(1);
             self.preview_textures.clear();
             self.preview_dark_textures.clear();
+            self.preview_scroll = Vec2::ZERO;
             self.diagnostics.clear();
             self.outline_items.clear();
             self.issues_count = 0;
@@ -382,6 +411,7 @@ impl TypstStudioApp {
                 main_file,
                 overrides,
                 pixel_per_pt: 2.0,
+                need_raster_pages: !self.webview_available,
                 thumb_path,
             });
     }
@@ -423,6 +453,7 @@ impl TypstStudioApp {
                 }
                 WorkerResponse::CompileReady {
                     seq,
+                    svgs,
                     pages,
                     diagnostics,
                     outline,
@@ -439,23 +470,31 @@ impl TypstStudioApp {
                     self.diagnostics = diagnostics;
                     self.outline_items = outline;
 
-                    let mut light_tex = Vec::with_capacity(pages.len());
-                    let mut dark_tex = Vec::with_capacity(pages.len());
-                    for (idx, img) in pages.into_iter().enumerate() {
-                        let dark_img = invert_page_for_dark_mode(&img);
-                        light_tex.push(ctx.load_texture(
-                            format!("typst_page_light_{seq}_{idx}"),
-                            img,
-                            TextureOptions::LINEAR,
-                        ));
-                        dark_tex.push(ctx.load_texture(
-                            format!("typst_page_dark_{seq}_{idx}"),
-                            dark_img,
-                            TextureOptions::LINEAR,
-                        ));
+                    self.preview_svgs = svgs;
+                    self.preview_svg_seq = self.preview_svg_seq.wrapping_add(1);
+
+                    if !pages.is_empty() {
+                        let mut light_tex = Vec::with_capacity(pages.len());
+                        let mut dark_tex = Vec::with_capacity(pages.len());
+                        for (idx, img) in pages.into_iter().enumerate() {
+                            let dark_img = invert_page_for_dark_mode(&img);
+                            light_tex.push(ctx.load_texture(
+                                format!("typst_page_light_{seq}_{idx}"),
+                                img,
+                                TextureOptions::LINEAR,
+                            ));
+                            dark_tex.push(ctx.load_texture(
+                                format!("typst_page_dark_{seq}_{idx}"),
+                                dark_img,
+                                TextureOptions::LINEAR,
+                            ));
+                        }
+                        self.preview_textures = light_tex;
+                        self.preview_dark_textures = dark_tex;
+                    } else if self.webview_available {
+                        self.preview_textures.clear();
+                        self.preview_dark_textures.clear();
                     }
-                    self.preview_textures = light_tex;
-                    self.preview_dark_textures = dark_tex;
 
                     if thumb_updated {
                         if let Some(ref pid) = self.active_project_id {
@@ -489,6 +528,46 @@ impl TypstStudioApp {
                             ToastKind::Error
                         },
                     );
+                }
+            }
+        }
+    }
+
+    fn poll_webview_events(&mut self, ctx: &egui::Context) {
+        let events = self.preview_webview.drain_events();
+        if events.is_empty() {
+            return;
+        }
+        let ed_id = code_editor_id("typst_main_code_editor");
+        for ev in events {
+            match ev {
+                WebViewEvent::ZoomChanged(z) => {
+                    self.preview_fit_width = false;
+                    self.preview_zoom = z.clamp(0.25, 4.0);
+                }
+                WebViewEvent::Undo => {
+                    if self.active_project_id.is_some() && !self.projects_modal_open {
+                        if let Some(cursor_opt) = self.code_undo.undo(&mut self.active_file_content)
+                        {
+                            sync_editor_cursor(ctx, ed_id, &self.active_file_content, cursor_opt);
+                            self.mark_active_file_modified();
+                        }
+                    }
+                }
+                WebViewEvent::Redo => {
+                    if self.active_project_id.is_some() && !self.projects_modal_open {
+                        if let Some(cursor_opt) = self.code_undo.redo(&mut self.active_file_content)
+                        {
+                            sync_editor_cursor(ctx, ed_id, &self.active_file_content, cursor_opt);
+                            self.mark_active_file_modified();
+                        }
+                    }
+                }
+                WebViewEvent::Save => {
+                    self.save_active_file(true);
+                }
+                WebViewEvent::ToggleProjects => {
+                    self.projects_modal_open = !self.projects_modal_open;
                 }
             }
         }
@@ -536,12 +615,14 @@ impl TypstStudioApp {
         if zoom_reset {
             self.preview_fit_width = true;
             self.preview_zoom = 1.0;
+            self.preview_scroll = Vec2::ZERO;
         }
     }
 
     fn render_secondary_windows(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         self.render_options_window(ctx, pal);
         self.render_projects_modal(ctx, pal);
+        self.render_preview_export_menu_viewport(ctx, pal);
     }
 }
 
@@ -558,15 +639,18 @@ impl eframe::App for TypstStudioApp {
         self.config.save();
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_compiler(&ctx);
+        self.poll_webview_events(&ctx);
         self.handle_global_shortcuts(&ctx);
 
         self.config.window.capture_from_ctx(&ctx);
         set_window_chrome_style(&ctx, self.config.chrome_style);
         let pal = ThemePalette::from_theme_settings(&self.config.theme);
         if self.last_palette != Some(pal) {
+            self.preview_webview
+                .apply_theme_now(pal.surface, pal.outline_variant);
             apply_egui_visuals(&ctx, &pal);
             self.last_palette = Some(pal);
         }
@@ -577,6 +661,9 @@ impl eframe::App for TypstStudioApp {
         }
 
         handle_window_resize_edges(&ctx);
+
+        self.preview_viewport_rect = None;
+        let mut body_rect_captured = Rect::NOTHING;
 
         egui::CentralPanel::default()
             .frame(
@@ -592,16 +679,79 @@ impl eframe::App for TypstStudioApp {
 
                 self.render_shell_titlebar(ui, &ctx, &pal);
                 let body_rect = ui.available_rect_before_wrap();
+                body_rect_captured = body_rect;
                 self.render_shell_body(ui, &ctx, &pal, body_rect);
-                render_toast_overlay(&ctx, &pal, &mut self.toast, body_rect);
             });
 
         self.render_secondary_windows(&ctx, &pal);
+
+        // Sincronizar WebView2 vectorial (se oculta automáticamente si el Modal de Proyectos está abierto o la ventana minimizada)
+        let is_minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        let should_show_wv = self.webview_available
+            && !self.preview_svgs.is_empty()
+            && self.preview_viewport_rect.is_some()
+            && !self.projects_modal_open
+            && !is_minimized;
+
+        self.preview_webview.sync(
+            frame,
+            &ctx,
+            should_show_wv,
+            self.preview_viewport_rect,
+            &self.preview_svgs,
+            self.preview_svg_seq,
+            pal.surface,
+            pal.outline_variant,
+            self.preview_zoom,
+            self.preview_fit_width,
+            self.config.preview_dark_page,
+        );
+
+        // Enrutar avisos (toast) dentro del WebView2 cuando está visible para que no queden tapados
+        self.toast.poll(&ctx);
+        let toast_handled_by_wv = should_show_wv && self.preview_webview.is_svg_visible();
+        if toast_handled_by_wv {
+            let payload = self.toast.active.as_ref().map(|(msg, kind, _, _)| {
+                let (bg, border, fg) = match kind {
+                    ToastKind::Error => (pal.red_soft, pal.red_border, pal.red_disconnect),
+                    ToastKind::Success => (pal.surface_card, pal.led_green, pal.on_surface),
+                    ToastKind::Info => (pal.surface_card, pal.accent_border, pal.on_surface),
+                };
+                (msg.as_str(), bg, border, fg)
+            });
+            self.preview_webview.sync_toast(payload);
+        } else if body_rect_captured.is_positive() {
+            render_toast_overlay(&ctx, &pal, &mut self.toast, body_rect_captured);
+        }
+
+        // Si WebView2 falló al inicializar en este equipo, activar fallback rasterizado automáticamente
+        if self.webview_available && self.preview_webview.init_failed() {
+            self.webview_available = false;
+            self.schedule_compile(true);
+        }
+    }
+}
+
+fn sync_editor_cursor(
+    ctx: &egui::Context,
+    editor_id: egui::Id,
+    text: &str,
+    cursor_opt: Option<usize>,
+) {
+    if let Some(mut state) = egui::TextEdit::load_state(ctx, editor_id) {
+        let max_chars = text.chars().count();
+        let idx = cursor_opt.unwrap_or(max_chars).min(max_chars);
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::one(
+                egui::text::CCursor::new(idx),
+            )));
+        state.store(ctx, editor_id);
     }
 }
 
 /// Genera una versión de página oscura legible invirtiendo la luminancia suavemente
-/// para previsualización cómoda de noche sin alterar el archivo exportado.
+/// para previsualización cómoda de noche en el fallback rasterizado (sin alterar el archivo exportado).
 fn invert_page_for_dark_mode(src: &ColorImage) -> ColorImage {
     let pixels = src.pixels();
     let mut bytes = Vec::with_capacity(pixels.len() * 4);
