@@ -8,8 +8,8 @@ use std::collections::HashMap;
 use studio_ui::{
     semibold,
     widgets::{
-        char_to_byte_index, code_editor_id, icon_btn, paint_divider, render_code_editor,
-        CodeEditorConfig, CodeLineMarker,
+        button_group_elevated, char_to_byte_index, code_editor_id, icon_btn, paint_divider,
+        render_code_editor, ButtonGroupAction, ButtonGroupItem, CodeEditorConfig, CodeLineMarker,
     },
     Icon, StudioLang, ThemePalette,
 };
@@ -98,121 +98,95 @@ impl TypstStudioApp {
             });
         });
 
-        // Barra rápida de formato Typst
+        // Barra rápida de formato Typst (grupos elevados `button-group-elevated`)
         let mut quick_action: Option<QuickInsert> = None;
         if self.active_project_id.is_some() {
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                if icon_btn(
-                    ui,
-                    pal,
-                    Icon::Bold,
-                    if is_es { "Negrita (*texto*)" } else { "Bold (*text*)" },
-                    false,
-                )
-                .clicked()
+                ui.spacing_mut().item_spacing.x = 6.0;
+
+                let text_fmt_items = [
+                    ButtonGroupItem::icon(
+                        Icon::Bold,
+                        if is_es { "Negrita (*texto*)" } else { "Bold (*text*)" },
+                    ),
+                    ButtonGroupItem::icon(
+                        Icon::Italic,
+                        if is_es { "Cursiva (_texto_)" } else { "Italic (_text_)" },
+                    ),
+                    ButtonGroupItem::icon(
+                        Icon::Underline,
+                        if is_es {
+                            "Subrayado (#underline[])"
+                        } else {
+                            "Underline (#underline[])"
+                        },
+                    ),
+                    ButtonGroupItem::icon(
+                        Icon::Heading,
+                        if is_es { "Encabezado (= )" } else { "Heading (= )" },
+                    ),
+                ];
+                if let ButtonGroupAction::Clicked(idx) =
+                    button_group_elevated(ui, pal, "ts_fmt_text_grp", &text_fmt_items, 28.0)
                 {
-                    quick_action = Some(QuickInsert::Bold);
+                    quick_action = match idx {
+                        0 => Some(QuickInsert::Bold),
+                        1 => Some(QuickInsert::Italic),
+                        2 => Some(QuickInsert::Underline),
+                        _ => Some(QuickInsert::Heading),
+                    };
                 }
-                if icon_btn(
-                    ui,
-                    pal,
-                    Icon::Italic,
-                    if is_es { "Cursiva (_texto_)" } else { "Italic (_text_)" },
-                    false,
-                )
-                .clicked()
+
+                let list_fmt_items = [
+                    ButtonGroupItem::icon(
+                        Icon::List,
+                        if is_es {
+                            "Lista con viñetas (- )"
+                        } else {
+                            "Bullet list (- )"
+                        },
+                    ),
+                    ButtonGroupItem::icon(
+                        Icon::ListOrdered,
+                        if is_es {
+                            "Lista numerada (+ )"
+                        } else {
+                            "Numbered list (+ )"
+                        },
+                    ),
+                ];
+                if let ButtonGroupAction::Clicked(idx) =
+                    button_group_elevated(ui, pal, "ts_fmt_list_grp", &list_fmt_items, 28.0)
                 {
-                    quick_action = Some(QuickInsert::Italic);
-                }
-                if icon_btn(
-                    ui,
-                    pal,
-                    Icon::Underline,
-                    if is_es {
-                        "Subrayado (#underline[])"
+                    quick_action = if idx == 0 {
+                        Some(QuickInsert::BulletList)
                     } else {
-                        "Underline (#underline[])"
-                    },
-                    false,
-                )
-                .clicked()
-                {
-                    quick_action = Some(QuickInsert::Underline);
+                        Some(QuickInsert::NumberList)
+                    };
                 }
-                if icon_btn(
-                    ui,
-                    pal,
-                    Icon::Heading,
-                    if is_es { "Encabezado (= )" } else { "Heading (= )" },
-                    false,
-                )
-                .clicked()
+
+                let insert_fmt_items = [
+                    ButtonGroupItem::icon(
+                        Icon::Code,
+                        if is_es { "Código (`...`)" } else { "Code (`...`)" },
+                    ),
+                    ButtonGroupItem::icon(
+                        Icon::Link,
+                        if is_es { "Enlace (#link)" } else { "Link (#link)" },
+                    ),
+                    ButtonGroupItem::icon(
+                        Icon::Image,
+                        if is_es { "Imagen (#image)" } else { "Image (#image)" },
+                    ),
+                ];
+                if let ButtonGroupAction::Clicked(idx) =
+                    button_group_elevated(ui, pal, "ts_fmt_insert_grp", &insert_fmt_items, 28.0)
                 {
-                    quick_action = Some(QuickInsert::Heading);
-                }
-                if icon_btn(
-                    ui,
-                    pal,
-                    Icon::List,
-                    if is_es {
-                        "Lista con viñetas (- )"
-                    } else {
-                        "Bullet list (- )"
-                    },
-                    false,
-                )
-                .clicked()
-                {
-                    quick_action = Some(QuickInsert::BulletList);
-                }
-                if icon_btn(
-                    ui,
-                    pal,
-                    Icon::ListOrdered,
-                    if is_es {
-                        "Lista numerada (+ )"
-                    } else {
-                        "Numbered list (+ )"
-                    },
-                    false,
-                )
-                .clicked()
-                {
-                    quick_action = Some(QuickInsert::NumberList);
-                }
-                if icon_btn(
-                    ui,
-                    pal,
-                    Icon::Code,
-                    if is_es { "Código (`...`)" } else { "Code (`...`)" },
-                    false,
-                )
-                .clicked()
-                {
-                    quick_action = Some(QuickInsert::InlineCode);
-                }
-                if icon_btn(
-                    ui,
-                    pal,
-                    Icon::Link,
-                    if is_es { "Enlace (#link)" } else { "Link (#link)" },
-                    false,
-                )
-                .clicked()
-                {
-                    quick_action = Some(QuickInsert::Link);
-                }
-                if icon_btn(
-                    ui,
-                    pal,
-                    Icon::Image,
-                    if is_es { "Imagen (#image)" } else { "Image (#image)" },
-                    false,
-                )
-                .clicked()
-                {
-                    quick_action = Some(QuickInsert::Image);
+                    quick_action = match idx {
+                        0 => Some(QuickInsert::InlineCode),
+                        1 => Some(QuickInsert::Link),
+                        _ => Some(QuickInsert::Image),
+                    };
                 }
             });
         }

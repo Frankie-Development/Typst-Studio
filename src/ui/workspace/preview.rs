@@ -9,7 +9,8 @@ use studio_ui::{
     cap_center_offset_y, card_frame, paint_icon, paint_two_line_centered, semibold,
     widgets::{
         paint_divider, paint_spinner, paint_status_badge, preview_mode_button_group,
-        zoom_button_group, ZoomButtonAction, ZoomFitMode,
+        zoom_button_group_ext, ButtonGroupConfig, ButtonGroupPopupMode, ZoomButtonAction,
+        ZoomFitMode,
     },
     Icon, StudioLang, ThemePalette, ToastKind,
 };
@@ -65,13 +66,19 @@ impl TypstStudioApp {
                     ui.spacing_mut().item_spacing.x = 6.0;
 
                     let zoom_pct = (self.preview_zoom * 100.0).round().clamp(25.0, 400.0) as u32;
-                    match zoom_button_group(
+                    let zoom_cfg =
+                        ButtonGroupConfig::new(28.0).popup_mode(if self.webview_available {
+                            ButtonGroupPopupMode::FloatingViewport
+                        } else {
+                            ButtonGroupPopupMode::Area
+                        });
+                    match zoom_button_group_ext(
                         ui,
                         pal,
                         "ts_preview_zoom_grp",
                         zoom_pct,
                         self.preview_fit_mode,
-                        28.0,
+                        &zoom_cfg,
                         self.config.lang,
                     ) {
                         ZoomButtonAction::ZoomOut => {

@@ -10,10 +10,11 @@ use std::path::PathBuf;
 use studio_ui::{
     paint_icon, semibold,
     widgets::{
-        file_tree_icon, flatten_guided_tree, guided_tree_row, icon_btn, paint_badge,
-        paint_divider, small_accent_btn, small_secondary_btn, styled_singleline_input,
-        truncate_text_to_width, GuidedTreeActionBtn, GuidedTreeNode, GuidedTreeRow,
-        GuidedTreeRowAction, SplitOrientation, SplitPaneConfig, SplitPaneLayout,
+        button_group_elevated, file_tree_icon, flatten_guided_tree, guided_tree_row, icon_btn,
+        paint_badge, paint_divider, small_accent_btn, small_secondary_btn, styled_singleline_input,
+        truncate_text_to_width, ButtonGroupAction, ButtonGroupItem, GuidedTreeActionBtn,
+        GuidedTreeNode, GuidedTreeRow, GuidedTreeRowAction, SplitOrientation, SplitPaneConfig,
+        SplitPaneLayout,
     },
     Icon, StudioLang, ThemePalette, ToastKind,
 };
@@ -118,31 +119,26 @@ impl TypstStudioApp {
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                if icon_btn(
-                    ui,
-                    pal,
-                    Icon::LayoutGrid,
-                    if is_es {
-                        "Vista en cuadrícula"
-                    } else {
-                        "Grid view"
-                    },
-                    self.files_grid_view,
-                )
-                .clicked()
+                let view_items = [
+                    ButtonGroupItem::icon_active(
+                        Icon::List,
+                        if is_es { "Vista en lista" } else { "List view" },
+                        !self.files_grid_view,
+                    ),
+                    ButtonGroupItem::icon_active(
+                        Icon::LayoutGrid,
+                        if is_es {
+                            "Vista en cuadrícula"
+                        } else {
+                            "Grid view"
+                        },
+                        self.files_grid_view,
+                    ),
+                ];
+                if let ButtonGroupAction::Clicked(idx) =
+                    button_group_elevated(ui, pal, "ts_files_view_grp", &view_items, 28.0)
                 {
-                    self.files_grid_view = true;
-                }
-                if icon_btn(
-                    ui,
-                    pal,
-                    Icon::List,
-                    if is_es { "Vista en lista" } else { "List view" },
-                    !self.files_grid_view,
-                )
-                .clicked()
-                {
-                    self.files_grid_view = false;
+                    self.files_grid_view = idx == 1;
                 }
 
                 if self.active_project_id.is_some() {
