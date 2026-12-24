@@ -10,17 +10,17 @@ use std::path::PathBuf;
 use studio_ui::{
     paint_icon, semibold,
     widgets::{
-        file_tree_icon, flatten_guided_tree, guided_tree_root_header, guided_tree_row, icon_btn,
-        paint_badge, paint_divider, small_accent_btn, small_secondary_btn, styled_singleline_input,
+        file_tree_icon, flatten_guided_tree, guided_tree_row, icon_btn, paint_badge,
+        paint_divider, small_accent_btn, small_secondary_btn, styled_singleline_input,
         truncate_text_to_width, GuidedTreeActionBtn, GuidedTreeNode, GuidedTreeRow,
         GuidedTreeRowAction, SplitOrientation, SplitPaneConfig, SplitPaneLayout,
     },
     Icon, StudioLang, ThemePalette, ToastKind,
 };
 
-#[derive(Default)]
 pub(crate) struct ProjectFilesUiState {
     pub current_dir: String,
+    pub root_expanded: bool,
     pub expanded_dirs: HashSet<String>,
     pub creating_file: bool,
     pub creating_dir: bool,
@@ -33,9 +33,27 @@ pub(crate) struct ProjectFilesUiState {
     pub tree_drag_candidate: Option<(String, Pos2)>,
 }
 
+impl Default for ProjectFilesUiState {
+    fn default() -> Self {
+        Self {
+            current_dir: String::new(),
+            root_expanded: true,
+            expanded_dirs: HashSet::new(),
+            creating_file: false,
+            creating_dir: false,
+            create_name_buf: String::new(),
+            rename_target: None,
+            rename_buf: String::new(),
+            dragging_rel_path: None,
+            tree_drag_candidate: None,
+        }
+    }
+}
+
 impl ProjectFilesUiState {
     pub fn reset_for_project(&mut self) {
         self.current_dir.clear();
+        self.root_expanded = true;
         self.expanded_dirs.clear();
         self.creating_file = false;
         self.creating_dir = false;
@@ -797,29 +815,76 @@ fn render_project_tree_pane(
                     ui.set_width(ui.available_width());
                     ui.spacing_mut().item_spacing.y = 0.0;
 
-                    // Cabecera raíz del árbol ("<Proyecto>/") — clickeable y zona de soltado hacia raíz
-                    let root_top = ui.cursor().min;
+                    // Cabecera raíz del árbol ("<Proyecto>/") — expandible/contraíble y sin marco
                     let root_title = format!("{project_name}/");
-                    guided_tree_root_header(ui, pal, &root_title);
-                    let root_rect = Rect::from_min_size(root_top, Vec2::new(ui.available_width(), 26.0));
-                    let root_resp = ui.interact(
-                        root_rect,
-                        Id::unique("typst_tree_root_interact"),
+                    let has_root_children = !nodes.is_empty();
+                    let (root_rect, root_resp) = ui.allocate_exact_size(
+                        Vec2::new(ui.available_width().max(80.0), 26.0),
                         Sense::click(),
                     );
                     if root_resp.hovered() {
                         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                    }
-                    if files_ui.current_dir.is_empty() {
-                        ui.painter().rect_stroke(
+                        ui.painter().rect_filled(
                             root_rect,
                             CornerRadius::same(6),
-                            Stroke::new(1.0, pal.accent_border),
-                            StrokeKind::Inside,
+                            pal.surface_elevated,
                         );
                     }
+                    let mut rx = root_rect.left() + 4.0;
+                    if has_root_children {
+                        paint_icon(
+                            ui.painter(),
+                            Pos2::new(root_rect.left() + 10.0, root_rect.center().y),
+                            if files_ui.root_expanded {
+                                Icon::ChevronDown
+                            } else {
+                                Icon::ChevronRight
+                            },
+                            13.0,
+                            pal.on_surface_muted,
+                        );
+                        rx = root_rect.left() + 18.0;
+                    }
+                    paint_icon(
+                        ui.painter(),
+                        Pos2::new(rx + 7.0, root_rect.center().y),
+                        if files_ui.root_expanded {
+                            Icon::FolderOpen
+                        } else {
+                            Icon::Folder
+                        },
+                        14.5,
+                        pal.accent,
+                    );
+                    let root_font = FontId::monospace(12.0);
+                    let root_text_x = rx + 20.0;
+                    let root_max_w = (root_rect.right() - root_text_x - 6.0).max(24.0);
+                    let root_shown = truncate_text_to_width(
+                        ui.painter(),
+                        &root_title,
+                        root_font.clone(),
+                        root_max_w,
+                    );
+                    ui.painter().text(
+                        Pos2::new(root_text_x, root_rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        root_shown,
+                        root_font,
+                        pal.on_surface,
+                    );
                     if root_resp.clicked() {
-                        actions.nav_dir = Some(String::new());
+                        let clicked_chevron = has_root_children
+                            && root_resp
+                                .interact_pointer_pos()
+                                .is_some_and(|p| p.x <= root_rect.left() + 20.0);
+                        if clicked_chevron || files_ui.current_dir.is_empty() {
+                            if has_root_children {
+                                files_ui.root_expanded = !files_ui.root_expanded;
+                            }
+                        } else {
+                            files_ui.root_expanded = true;
+                            actions.nav_dir = Some(String::new());
+                        }
                     }
 
                     // Destino de drop en la raíz del proyecto
@@ -833,103 +898,110 @@ fn render_project_tree_pane(
                                 StrokeKind::Inside,
                             );
                             if pointer_released {
+                                files_ui.root_expanded = true;
                                 actions.drop_move = Some((src.to_string(), String::new()));
                                 dropped_on_specific_dir = true;
                             }
                         } else if !os_dropped.is_empty() {
+                            files_ui.root_expanded = true;
                             actions.drop_external = Some((os_dropped.to_vec(), String::new()));
                             dropped_on_specific_dir = true;
                         }
                     }
 
-                    // Filas del árbol con líneas conectoras y acciones
-                    for row in &flat {
-                        let row_top = ui.cursor().min;
-                        let is_open_file = !row.is_dir && active_file == row.id;
-                        let is_main = !row.is_dir && main_file == row.id;
-                        let is_selected_dir = row.is_dir && files_ui.current_dir == row.id;
+                    // Filas del árbol con líneas conectoras y acciones (solo si la raíz está expandida)
+                    if files_ui.root_expanded {
+                        for row in &flat {
+                            let row_top = ui.cursor().min;
+                            let is_open_file = !row.is_dir && active_file == row.id;
+                            let is_main = !row.is_dir && main_file == row.id;
+                            let is_selected_dir = row.is_dir && files_ui.current_dir == row.id;
 
-                        let primary_btn = if row.is_dir {
-                            Some(GuidedTreeActionBtn::new(
-                                Icon::FolderOpen,
-                                if is_selected_dir {
-                                    pal.accent
-                                } else {
-                                    pal.on_surface_muted
-                                },
-                                if is_es { "Abrir carpeta" } else { "Open folder" },
-                            ))
-                        } else {
-                            Some(GuidedTreeActionBtn::new(
-                                if is_main { Icon::Star } else { Icon::Code },
-                                if is_main {
-                                    pal.amber_pause
-                                } else if is_open_file {
-                                    pal.accent
-                                } else {
-                                    pal.on_surface_muted
-                                },
-                                if is_es {
-                                    "Abrir en editor"
-                                } else {
-                                    "Open in editor"
-                                },
-                            ))
-                        };
+                            let primary_btn = if row.is_dir {
+                                Some(GuidedTreeActionBtn::new(
+                                    Icon::FolderOpen,
+                                    if is_selected_dir {
+                                        pal.accent
+                                    } else {
+                                        pal.on_surface_muted
+                                    },
+                                    if is_es { "Abrir carpeta" } else { "Open folder" },
+                                ))
+                            } else {
+                                Some(GuidedTreeActionBtn::new(
+                                    if is_main { Icon::Star } else { Icon::Code },
+                                    if is_main {
+                                        pal.amber_pause
+                                    } else if is_open_file {
+                                        pal.accent
+                                    } else {
+                                        pal.on_surface_muted
+                                    },
+                                    if is_es {
+                                        "Abrir en editor"
+                                    } else {
+                                        "Open in editor"
+                                    },
+                                ))
+                            };
 
-                        let gt_row = GuidedTreeRow {
-                            name: &row.name,
-                            is_dir: row.is_dir,
-                            has_children: row.has_children,
-                            expanded: row.expanded,
-                            depth: row.depth,
-                            is_last: row.is_last,
-                            ancestor_has_next: &row.ancestor_has_next,
-                            dimmed: dragging_rel == Some(row.id.as_str()),
-                            strikethrough: false,
-                            right_action: primary_btn,
-                            secondary_right_action: None,
-                        };
+                            let gt_row = GuidedTreeRow {
+                                name: &row.name,
+                                is_dir: row.is_dir,
+                                has_children: row.has_children,
+                                expanded: row.expanded,
+                                depth: row.depth,
+                                is_last: row.is_last,
+                                ancestor_has_next: &row.ancestor_has_next,
+                                dimmed: dragging_rel == Some(row.id.as_str()),
+                                strikethrough: false,
+                                right_action: primary_btn,
+                                secondary_right_action: None,
+                            };
 
-                        let act = guided_tree_row(ui, pal, ("ptree", &row.id), &gt_row);
-                        let row_rect = Rect::from_min_size(
-                            row_top,
-                            Vec2::new(ui.available_width(), 26.0),
-                        );
-
-                        // Resaltar fila activa (archivo abierto o carpeta actual)
-                        if is_open_file || is_selected_dir {
-                            ui.painter().rect_stroke(
-                                row_rect,
-                                CornerRadius::same(6),
-                                Stroke::new(1.0, pal.accent_border),
-                                StrokeKind::Inside,
+                            let act = guided_tree_row(ui, pal, ("ptree", &row.id), &gt_row);
+                            let row_rect = Rect::from_min_size(
+                                row_top,
+                                Vec2::new(ui.available_width(), 26.0),
                             );
-                        }
 
-                        // Arrastre interno sin interceptar clics ni hover de `guided_tree_row`
-                        if dragging_rel.is_none()
-                            && ui.ctx().input(|i| i.pointer.primary_pressed())
-                        {
-                            if let Some(press_pos) = pointer_pos {
-                                let drag_zone = Rect::from_min_max(
-                                    row_rect.min,
-                                    Pos2::new(
-                                        (row_rect.right() - 28.0).max(row_rect.left()),
-                                        row_rect.bottom(),
-                                    ),
-                                );
-                                if drag_zone.contains(press_pos) {
-                                    files_ui.tree_drag_candidate =
-                                        Some((row.id.clone(), press_pos));
+                            // Arrastre interno sin interceptar clics ni hover de `guided_tree_row`
+                            if dragging_rel.is_none()
+                                && ui.ctx().input(|i| i.pointer.primary_pressed())
+                            {
+                                if let Some(press_pos) = pointer_pos {
+                                    let drag_zone = Rect::from_min_max(
+                                        row_rect.min,
+                                        Pos2::new(
+                                            (row_rect.right() - 28.0).max(row_rect.left()),
+                                            row_rect.bottom(),
+                                        ),
+                                    );
+                                    if drag_zone.contains(press_pos) {
+                                        files_ui.tree_drag_candidate =
+                                            Some((row.id.clone(), press_pos));
+                                    }
                                 }
                             }
-                        }
 
-                        // Destino de drop sobre una carpeta del árbol
-                        if row.is_dir && pointer_pos.is_some_and(|p| row_rect.contains(p)) {
-                            if let Some(src) = dragging_rel {
-                                if src != row.id {
+                            // Destino de drop sobre una carpeta del árbol
+                            if row.is_dir && pointer_pos.is_some_and(|p| row_rect.contains(p)) {
+                                if let Some(src) = dragging_rel {
+                                    if src != row.id {
+                                        ui.painter().rect(
+                                            row_rect,
+                                            CornerRadius::same(6),
+                                            pal.accent_soft,
+                                            Stroke::new(1.2, pal.accent),
+                                            StrokeKind::Inside,
+                                        );
+                                        if pointer_released {
+                                            actions.drop_move =
+                                                Some((src.to_string(), row.id.clone()));
+                                            dropped_on_specific_dir = true;
+                                        }
+                                    }
+                                } else if os_hovering {
                                     ui.painter().rect(
                                         row_rect,
                                         CornerRadius::same(6),
@@ -937,48 +1009,36 @@ fn render_project_tree_pane(
                                         Stroke::new(1.2, pal.accent),
                                         StrokeKind::Inside,
                                     );
-                                    if pointer_released {
-                                        actions.drop_move =
-                                            Some((src.to_string(), row.id.clone()));
-                                        dropped_on_specific_dir = true;
-                                    }
                                 }
-                            } else if os_hovering {
-                                ui.painter().rect(
-                                    row_rect,
-                                    CornerRadius::same(6),
-                                    pal.accent_soft,
-                                    Stroke::new(1.2, pal.accent),
-                                    StrokeKind::Inside,
-                                );
+                                if !os_dropped.is_empty() {
+                                    actions.drop_external =
+                                        Some((os_dropped.to_vec(), row.id.clone()));
+                                    dropped_on_specific_dir = true;
+                                }
                             }
-                            if !os_dropped.is_empty() {
-                                actions.drop_external =
-                                    Some((os_dropped.to_vec(), row.id.clone()));
-                                dropped_on_specific_dir = true;
-                            }
-                        }
 
-                        match act {
-                            GuidedTreeRowAction::ToggleExpand => {
-                                if files_ui.expanded_dirs.contains(&row.id) {
-                                    files_ui.expanded_dirs.remove(&row.id);
-                                } else {
-                                    files_ui.expanded_dirs.insert(row.id.clone());
-                                }
-                                actions.nav_dir = Some(row.id.clone());
-                            }
-                            GuidedTreeRowAction::Select | GuidedTreeRowAction::PrimaryRight => {
-                                if row.is_dir {
-                                    if row.has_children {
+                            match act {
+                                GuidedTreeRowAction::ToggleExpand => {
+                                    if files_ui.expanded_dirs.contains(&row.id) {
+                                        files_ui.expanded_dirs.remove(&row.id);
+                                    } else {
                                         files_ui.expanded_dirs.insert(row.id.clone());
                                     }
                                     actions.nav_dir = Some(row.id.clone());
-                                } else {
-                                    actions.open_file = Some(row.id.clone());
                                 }
+                                GuidedTreeRowAction::Select | GuidedTreeRowAction::PrimaryRight => {
+                                    if row.is_dir {
+                                        if row.has_children {
+                                            files_ui.expanded_dirs.insert(row.id.clone());
+                                        }
+                                        actions.nav_dir = Some(row.id.clone());
+                                    } else {
+                                        actions.open_file = Some(row.id.clone());
+                                    }
+                                }
+                                GuidedTreeRowAction::SecondaryRight
+                                | GuidedTreeRowAction::None => {}
                             }
-                            GuidedTreeRowAction::SecondaryRight | GuidedTreeRowAction::None => {}
                         }
                     }
                 });
