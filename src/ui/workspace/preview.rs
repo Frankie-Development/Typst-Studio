@@ -8,7 +8,7 @@ use egui::{
 use studio_ui::{
     cap_center_offset_y, card_frame, paint_icon, paint_two_line_centered, semibold,
     widgets::{
-        icon_accent_btn, icon_btn, paint_divider, paint_spinner, paint_status_badge,
+        paint_divider, paint_spinner, paint_status_badge, preview_mode_button_group,
         zoom_button_group, ZoomButtonAction, ZoomFitMode,
     },
     Icon, StudioLang, ThemePalette, ToastKind,
@@ -98,45 +98,17 @@ impl TypstStudioApp {
                         ZoomButtonAction::None => {}
                     }
 
-                    let dark_tip = if is_es {
-                        "Modo oscuro de página (conserva imágenes)"
-                    } else {
-                        "Dark page mode (preserves images)"
-                    };
-                    let dark_active = self.config.preview_page_mode
-                        == studio_ui::widgets::DocumentPreviewMode::Dark;
-                    let dark_clicked = if dark_active {
-                        icon_accent_btn(ui, pal, Icon::Moon, dark_tip).clicked()
-                    } else {
-                        icon_btn(ui, pal, Icon::Moon, dark_tip, false).clicked()
-                    };
-                    if dark_clicked {
-                        self.config.preview_page_mode = if dark_active {
-                            studio_ui::widgets::DocumentPreviewMode::Light
-                        } else {
-                            studio_ui::widgets::DocumentPreviewMode::Dark
-                        };
-                        self.config.save();
-                    }
-
-                    let invert_tip = if is_es {
-                        "Invertir página e imágenes (fondo blanco a oscuro)"
-                    } else {
-                        "Invert page and images (white background to dark)"
-                    };
-                    let invert_active = self.config.preview_page_mode
-                        == studio_ui::widgets::DocumentPreviewMode::Invert;
-                    let invert_clicked = if invert_active {
-                        icon_accent_btn(ui, pal, Icon::Contrast, invert_tip).clicked()
-                    } else {
-                        icon_btn(ui, pal, Icon::Contrast, invert_tip, false).clicked()
-                    };
-                    if invert_clicked {
-                        self.config.preview_page_mode = if invert_active {
-                            studio_ui::widgets::DocumentPreviewMode::Light
-                        } else {
-                            studio_ui::widgets::DocumentPreviewMode::Invert
-                        };
+                    if let Some(next_mode) = preview_mode_button_group(
+                        ui,
+                        pal,
+                        "ts_preview_mode_grp",
+                        self.config.preview_page_mode,
+                        true,
+                        true,
+                        28.0,
+                        self.config.lang,
+                    ) {
+                        self.config.preview_page_mode = next_mode;
                         self.config.save();
                     }
 
