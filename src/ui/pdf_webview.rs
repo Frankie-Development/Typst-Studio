@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex};
 #[cfg(windows)]
 use wry::{
     dpi::{PhysicalPosition, PhysicalSize, Position, Size},
-    Rect as WryRect, WebContext, WebView, WebViewBuilder,
+    Rect as WryRect, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows,
 };
 
 #[cfg(windows)]
@@ -160,6 +160,8 @@ impl PreviewWebViewHost {
                 .with_bounds(wry_rect)
                 .with_visible(true)
                 .with_focused(false)
+                .with_devtools(false)
+                .with_default_context_menus(false)
                 .with_background_color((bg.r(), bg.g(), bg.b(), 255))
                 .with_ipc_handler(move |req| {
                     let body = req.body();
@@ -301,13 +303,12 @@ impl PreviewWebViewHost {
     }
 
     fn set_hidden(&mut self) {
-        if let Some(wv) = &self.webview {
-            if self.last_visible {
+        if let Some(wv) = &self.webview
+            && self.last_visible {
                 let _ = wv.set_visible(false);
                 let _ = wv.focus_parent();
                 self.last_visible = false;
             }
-        }
     }
 }
 
@@ -526,6 +527,11 @@ fn build_viewer_html(
     vp.scrollLeft = sl;
     vp.scrollTop = st;
   }};
+
+  // Bloquear menú contextual nativo del navegador en la vista previa
+  window.addEventListener('contextmenu', function(e) {{
+    e.preventDefault();
+  }}, {{ capture: true }});
 
   // Ctrl+Wheel = zoom alrededor del cursor; Shift+Wheel = scroll horizontal
   vp.addEventListener('wheel', function(e) {{

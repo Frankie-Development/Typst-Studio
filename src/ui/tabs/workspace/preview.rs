@@ -2,15 +2,15 @@ use crate::compiler::{DiagnosticSeverity, ExportFormat};
 use crate::ui::TypstStudioApp;
 use eframe::egui;
 use egui::{
-    Color32, CornerRadius, CursorIcon, FontId, Id, Layout, Margin, Pos2, Rect, RichText,
+    Color32, CornerRadius, CursorIcon, Id, Layout, Margin, Pos2, Rect, RichText,
     ScrollArea, Sense, Stroke, StrokeKind, Vec2,
 };
 use studio_ui::{
-    cap_center_offset_y, card_frame, paint_icon, paint_two_line_centered, semibold,
+    card_frame, semibold,
     widgets::{
         paint_divider, paint_spinner, paint_status_badge, preview_mode_button_group,
-        zoom_button_group_ext, ButtonGroupConfig, ButtonGroupPopupMode, ZoomButtonAction,
-        ZoomFitMode,
+        split_accent_btn_ext, zoom_button_group_ext, ButtonGroupConfig, ButtonGroupPopupMode,
+        PopupMode, SplitButtonAction, SplitMenuItem, ZoomButtonAction, ZoomFitMode,
     },
     Icon, StudioLang, ThemePalette, ToastKind,
 };
@@ -679,332 +679,38 @@ impl TypstStudioApp {
         has_project: bool,
     ) {
         let is_es = self.config.lang == StudioLang::Es;
-        let main_w = 108.0;
-        let chev_w = 24.0;
-        let h = 28.0;
-
-        let (split_rect, _) = ui.allocate_exact_size(Vec2::new(main_w + chev_w, h), Sense::hover());
-        let main_rect = Rect::from_min_size(split_rect.min, Vec2::new(main_w, h));
-        let chev_rect = Rect::from_min_size(
-            Pos2::new(split_rect.left() + main_w, split_rect.top()),
-            Vec2::new(chev_w, h),
-        );
-
-        let main_resp = ui.interact(
-            main_rect,
-            Id::unique("typst_preview_export_split_main"),
-            Sense::click(),
-        );
-        let chev_resp = ui.interact(
-            chev_rect,
-            Id::unique("typst_preview_export_split_chev"),
-            Sense::click(),
-        );
-
-        let enabled = has_project && !self.exporting;
-        if enabled && (main_resp.hovered() || chev_resp.hovered()) {
-            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-        }
-
-        let base_bg = if enabled {
-            pal.accent
-        } else {
-            pal.surface_elevated
-        };
-        let hover_bg = if enabled {
-            pal.accent.gamma_multiply(0.90)
-        } else {
-            pal.surface_elevated
-        };
-        let fg = if enabled {
-            pal.on_accent
-        } else {
-            pal.on_surface_muted
-        };
-
-        ui.painter().rect(
-            split_rect,
-            CornerRadius::same(8),
-            base_bg,
-            if enabled {
-                Stroke::NONE
-            } else {
-                Stroke::new(1.0, pal.outline)
-            },
-            StrokeKind::Inside,
-        );
-
-        if enabled && main_resp.hovered() {
-            ui.painter().rect_filled(
-                main_rect,
-                CornerRadius {
-                    nw: 8,
-                    sw: 8,
-                    ne: 0,
-                    se: 0,
-                },
-                hover_bg,
-            );
-        }
-        if enabled && (chev_resp.hovered() || self.preview_export_menu_open) {
-            ui.painter().rect_filled(
-                chev_rect,
-                CornerRadius {
-                    nw: 0,
-                    sw: 0,
-                    ne: 8,
-                    se: 8,
-                },
-                hover_bg,
-            );
-        }
-
-        let sep_col = if enabled {
-            pal.on_accent.gamma_multiply(0.32)
-        } else {
-            pal.outline
-        };
-        ui.painter().line_segment(
-            [
-                Pos2::new(main_rect.right(), split_rect.top() + 5.0),
-                Pos2::new(main_rect.right(), split_rect.bottom() - 5.0),
-            ],
-            Stroke::new(1.0, sep_col),
-        );
-
-        let font = FontId::proportional(12.0);
-        let dy = cap_center_offset_y(ui.painter(), &font);
-        let btn_label = if is_es { "Exportar PDF" } else { "Export PDF" };
-        let gal = ui.painter().layout_no_wrap(btn_label.to_string(), font, fg);
-        let total_w = 18.0 + gal.size().x;
-        let x0 = main_rect.center().x - total_w * 0.5;
-        paint_icon(
-            ui.painter(),
-            Pos2::new(x0 + 7.0, main_rect.center().y),
-            Icon::FileDown,
-            14.0,
-            fg,
-        );
-        ui.painter()
-            .galley(Pos2::new(x0 + 18.0, main_rect.center().y - dy), gal, fg);
-
-        paint_icon(
-            ui.painter(),
-            chev_rect.center(),
-            if self.preview_export_menu_open {
-                Icon::ChevronUp
-            } else {
-                Icon::ChevronDown
-            },
-            14.0,
-            fg,
-        );
-
-        self.preview_export_menu_anchor = Some(split_rect);
-
-        if enabled && main_resp.clicked() {
-            self.preview_export_menu_open = false;
-            self.preview_export_menu_stage = 0;
-            self.trigger_export_dialog(ExportFormat::Pdf);
-        }
-        if enabled && chev_resp.clicked() {
-            self.preview_export_menu_open = !self.preview_export_menu_open;
-            self.preview_export_menu_toggled = true;
-            self.preview_export_menu_stage = if self.preview_export_menu_open { 2 } else { 0 };
-        }
-
-        main_resp.on_hover_text(if is_es {
-            "Exportar documento directamente como PDF"
-        } else {
-            "Export document directly as PDF"
-        });
-        chev_resp.on_hover_text(if is_es {
-            "Más formatos de exportación (PDF, PNG, SVG)"
-        } else {
-            "More export formats (PDF, PNG, SVG)"
-        });
-
-        if !self.preview_export_menu_toggled
-            && self.preview_export_menu_open
-            && ui.ctx().input(|i| i.pointer.any_pressed())
-            && ui.ctx().input(|i| {
-                i.pointer
-                    .interact_pos()
-                    .is_some_and(|p| !split_rect.contains(p))
+        let items: Vec<SplitMenuItem<'_>> = PREVIEW_EXPORT_FORMATS
+            .iter()
+            .map(|&fmt| {
+                SplitMenuItem::new(Some(export_format_icon(fmt)), export_format_label(fmt, is_es))
+                    .with_description(export_format_desc(fmt, is_es))
+                    .highlighted(fmt == ExportFormat::Pdf)
             })
-        {
-            self.preview_export_menu_open = false;
-            self.preview_export_menu_stage = 0;
-        }
-    }
-
-    /// Menú flotante de formatos de exportación en un viewport inmediato independiente,
-    /// para dibujarse siempre por encima del WebView2 vectorial (igual que en RenderCV Studio).
-    pub(crate) fn render_preview_export_menu_viewport(
-        &mut self,
-        ctx: &egui::Context,
-        pal: &ThemePalette,
-    ) {
-        if !self.preview_export_menu_open
-            || self.projects_modal_open
-            || self.active_project_id.is_none()
-        {
-            self.preview_export_menu_open = false;
-            self.preview_export_menu_stage = 0;
-            self.preview_export_menu_toggled = false;
-            return;
-        }
-
-        let Some(anchor) = self.preview_export_menu_anchor else {
-            self.preview_export_menu_open = false;
-            self.preview_export_menu_stage = 0;
-            self.preview_export_menu_toggled = false;
-            return;
+            .collect();
+        let popup_mode = if self.webview_available {
+            PopupMode::FloatingViewport
+        } else {
+            PopupMode::Area
         };
-
-        let is_es = self.config.lang == StudioLang::Es;
-        let menu_w = 296.0;
-        let item_h = 44.0;
-        let item_gap = 2.0;
-        let pad = 6.0;
-        let count = PREVIEW_EXPORT_FORMATS.len() as f32;
-        let menu_h = count * item_h + (count - 1.0) * item_gap + pad * 2.0;
-
-        let win_origin = ctx
-            .input(|i| i.viewport().inner_rect.or(i.viewport().outer_rect))
-            .map(|r| r.min)
-            .unwrap_or(Pos2::ZERO);
-
-        let pos = Pos2::new(
-            (win_origin.x + anchor.right() - menu_w).max(8.0),
-            (win_origin.y + anchor.bottom() + 4.0).max(8.0),
-        );
-
-        let menu_id = egui::ViewportId::from_hash_of("typst_preview_export_menu_vp");
-        let start_visible = self.preview_export_menu_stage == 0;
-
-        let vb = egui::ViewportBuilder::default()
-            .with_title("Typst Studio Export Menu")
-            .with_inner_size([menu_w, menu_h])
-            .with_position(pos)
-            .with_decorations(false)
-            .with_resizable(false)
-            .with_transparent(false)
-            .with_always_on_top()
-            .with_taskbar(false)
-            .with_visible(start_visible);
-
-        let mut picked: Option<ExportFormat> = None;
-        let mut should_close = false;
-        let stage = self.preview_export_menu_stage;
-        let just_toggled = self.preview_export_menu_toggled;
-
-        ctx.show_viewport_immediate(menu_id, vb, |ui, _class| {
-            let pop_ctx = ui.ctx().clone();
-            if pop_ctx.input(|i| i.viewport().close_requested()) {
-                pop_ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                should_close = true;
-                return;
+        let main_lbl = if is_es { "Exportar PDF" } else { "Export PDF" };
+        match split_accent_btn_ext(
+            ui,
+            pal,
+            "typst_preview_export_split",
+            Icon::FileDown,
+            main_lbl,
+            &items,
+            28.0,
+            has_project && !self.exporting,
+            popup_mode,
+        ) {
+            SplitButtonAction::Primary => self.trigger_export_dialog(ExportFormat::Pdf),
+            SplitButtonAction::MenuItem(idx) => {
+                if let Some(&fmt) = PREVIEW_EXPORT_FORMATS.get(idx) {
+                    self.trigger_export_dialog(fmt);
+                }
             }
-            if pop_ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-                should_close = true;
-            }
-            if stage == 0
-                && !just_toggled
-                && pop_ctx.input(|i| i.viewport().focused) == Some(false)
-            {
-                should_close = true;
-            }
-
-            egui::Frame::new()
-                .fill(pal.surface_card)
-                .stroke(Stroke::new(1.0, pal.outline_variant))
-                .inner_margin(Margin::same(pad as i8))
-                .show(ui, |ui| {
-                    ui.set_min_size(Vec2::new(menu_w - pad * 2.0, menu_h - pad * 2.0));
-                    ui.spacing_mut().item_spacing = Vec2::new(0.0, item_gap);
-
-                    let row_w = (menu_w - pad * 2.0).max(120.0);
-                    for fmt in PREVIEW_EXPORT_FORMATS {
-                        let (r, resp) =
-                            ui.allocate_exact_size(Vec2::new(row_w, item_h), Sense::click());
-                        if resp.hovered() {
-                            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                        }
-
-                        let is_pdf = fmt == ExportFormat::Pdf;
-                        if resp.hovered() {
-                            ui.painter().rect(
-                                r,
-                                CornerRadius::same(7),
-                                pal.surface_elevated,
-                                Stroke::new(1.0, pal.outline),
-                                StrokeKind::Inside,
-                            );
-                        } else if is_pdf {
-                            ui.painter().rect(
-                                r,
-                                CornerRadius::same(7),
-                                pal.accent_card_bg,
-                                Stroke::new(1.0, pal.accent_border),
-                                StrokeKind::Inside,
-                            );
-                        }
-
-                        paint_icon(
-                            ui.painter(),
-                            Pos2::new(r.left() + 18.0, r.center().y),
-                            export_format_icon(fmt),
-                            16.0,
-                            if is_pdf || resp.hovered() {
-                                pal.accent
-                            } else {
-                                pal.on_surface_muted
-                            },
-                        );
-
-                        paint_two_line_centered(
-                            ui.painter(),
-                            r.left() + 38.0,
-                            r.center().y,
-                            export_format_label(fmt, is_es),
-                            semibold(12.0),
-                            pal.on_surface,
-                            export_format_desc(fmt, is_es),
-                            FontId::proportional(10.5),
-                            pal.on_surface_muted,
-                            6.0,
-                        );
-
-                        if resp.clicked() {
-                            picked = Some(fmt);
-                            should_close = true;
-                        }
-                    }
-                });
-        });
-
-        if self.preview_export_menu_stage > 0 {
-            self.preview_export_menu_stage -= 1;
-            ctx.request_repaint_of(menu_id);
-            ctx.request_repaint();
-            if self.preview_export_menu_stage == 0 {
-                ctx.send_viewport_cmd_to(menu_id, egui::ViewportCommand::Visible(true));
-                ctx.send_viewport_cmd_to(menu_id, egui::ViewportCommand::Focus);
-            }
-        }
-
-        self.preview_export_menu_toggled = false;
-
-        if should_close {
-            self.preview_export_menu_open = false;
-            self.preview_export_menu_stage = 0;
-        }
-
-        if let Some(fmt) = picked {
-            if !self.exporting {
-                self.trigger_export_dialog(fmt);
-            }
+            SplitButtonAction::None => {}
         }
     }
 

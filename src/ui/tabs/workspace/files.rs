@@ -499,8 +499,8 @@ impl TypstStudioApp {
         }
 
         // Fantasma flotante mientras se arrastra un archivo/carpeta interno
-        if let Some(ref drag_src) = self.files_ui.dragging_rel_path {
-            if let Some(pos) = pointer_pos {
+        if let Some(ref drag_src) = self.files_ui.dragging_rel_path
+            && let Some(pos) = pointer_pos {
                 let short = drag_src
                     .rsplit_once('/')
                     .map(|(_, n)| n)
@@ -536,7 +536,6 @@ impl TypstStudioApp {
                     });
                 ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
             }
-        }
 
         // Actualizar estado de arrastre interno
         if let Some(src) = actions.start_drag {
@@ -545,12 +544,11 @@ impl TypstStudioApp {
         }
         if let Some((cand_rel, start_pos)) = self.files_ui.tree_drag_candidate.clone() {
             if ui.ctx().input(|i| i.pointer.primary_down()) {
-                if let Some(cur) = pointer_pos {
-                    if cur.distance(start_pos) >= 5.0 {
+                if let Some(cur) = pointer_pos
+                    && cur.distance(start_pos) >= 5.0 {
                         self.files_ui.dragging_rel_path = Some(cand_rel);
                         self.files_ui.tree_drag_candidate = None;
                     }
-                }
             } else {
                 self.files_ui.tree_drag_candidate = None;
             }
@@ -964,8 +962,7 @@ fn render_project_tree_pane(
                             // Arrastre interno sin interceptar clics ni hover de `guided_tree_row`
                             if dragging_rel.is_none()
                                 && ui.ctx().input(|i| i.pointer.primary_pressed())
-                            {
-                                if let Some(press_pos) = pointer_pos {
+                                && let Some(press_pos) = pointer_pos {
                                     let drag_zone = Rect::from_min_max(
                                         row_rect.min,
                                         Pos2::new(
@@ -978,7 +975,6 @@ fn render_project_tree_pane(
                                             Some((row.id.clone(), press_pos));
                                     }
                                 }
-                            }
 
                             // Destino de drop sobre una carpeta del árbol
                             if row.is_dir && pointer_pos.is_some_and(|p| row_rect.contains(p)) {
@@ -1318,11 +1314,10 @@ fn render_project_contents_pane(
                     actions.drop_external = Some((os_dropped.to_vec(), current_dir.to_string()));
                 }
                 // Si se soltó un archivo interno sobre el fondo del panel derecho, moverlo a `current_dir`
-                if !dropped_on_folder_item && pointer_in_pane && pointer_released {
-                    if let Some(src) = dragging_rel {
+                if !dropped_on_folder_item && pointer_in_pane && pointer_released
+                    && let Some(src) = dragging_rel {
                         actions.drop_move = Some((src.to_string(), current_dir.to_string()));
                     }
-                }
             });
         });
 }

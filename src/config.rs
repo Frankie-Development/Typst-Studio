@@ -71,12 +71,16 @@ impl AppConfig {
         Self::base_dir().join("config.json")
     }
 
+    pub fn updater_state_path() -> PathBuf {
+        Self::base_dir().join("updater_state.json")
+    }
+
     pub fn load() -> Self {
         let path = Self::config_path();
-        if let Ok(raw) = std::fs::read_to_string(&path) {
-            if let Ok(cfg) = serde_json::from_str::<Self>(&raw) {
-                return cfg;
-            }
+        if let Ok(raw) = std::fs::read_to_string(&path)
+            && let Ok(cfg) = serde_json::from_str::<Self>(&raw)
+        {
+            return cfg;
         }
         Self::default()
     }

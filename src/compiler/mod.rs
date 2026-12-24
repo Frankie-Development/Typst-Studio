@@ -213,20 +213,18 @@ fn handle_request(
                             pages.push(ColorImage::from_rgba_premultiplied(size, pixmap.data()));
                         }
 
-                        if idx == 0 {
-                            if let Some(ref tp) = thumb_path {
+                        if idx == 0
+                            && let Some(ref tp) = thumb_path {
                                 let thumb_opts = RenderOptions {
                                     pixel_per_pt: Scalar::new(0.65),
                                     render_bleed: false,
                                 };
                                 let thumb_pix = typst_render::render(page, &thumb_opts);
-                                if let Ok(png_bytes) = thumb_pix.encode_png() {
-                                    if write_thumbnail_png(tp, &png_bytes).is_ok() {
+                                if let Ok(png_bytes) = thumb_pix.encode_png()
+                                    && write_thumbnail_png(tp, &png_bytes).is_ok() {
                                         thumb_updated = true;
                                     }
-                                }
                             }
-                        }
                     }
 
                     let _ = res_tx.send(WorkerResponse::CompileReady {
@@ -403,12 +401,11 @@ fn convert_diagnostic(world: &StudioWorld, diag: &SourceDiagnostic) -> TypstDiag
             .to_string();
         file = Some(rel);
 
-        if let (Ok(source), Some(range)) = (world.source(fid), world.range(diag.span)) {
-            if let Some((l, c)) = source.lines().byte_to_line_column(range.start) {
+        if let (Ok(source), Some(range)) = (world.source(fid), world.range(diag.span))
+            && let Some((l, c)) = source.lines().byte_to_line_column(range.start) {
                 line = Some(l + 1);
                 column = Some(c + 1);
             }
-        }
     }
 
     let hints = diag.hints.iter().map(|h| h.v.to_string()).collect();

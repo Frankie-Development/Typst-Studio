@@ -151,11 +151,10 @@ impl TypstStudioApp {
             });
 
         if let Some((file_opt, line, col)) = jump_target {
-            if let Some(file) = file_opt {
-                if self.active_file_name != file {
+            if let Some(file) = file_opt
+                && self.active_file_name != file {
                     self.open_project_file(&file);
                 }
-            }
             self.pending_jump_line = Some((line, col));
             self.active_mode = WorkspaceMode::Editor;
         }

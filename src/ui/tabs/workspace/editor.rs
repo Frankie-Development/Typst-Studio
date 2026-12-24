@@ -228,8 +228,8 @@ impl TypstStudioApp {
                 .as_deref()
                 .map(|f| f == self.active_file_name)
                 .unwrap_or(true);
-            if matches_file {
-                if let Some(l) = d.line {
+            if matches_file
+                && let Some(l) = d.line {
                     let marker = match d.severity {
                         DiagnosticSeverity::Error => CodeLineMarker::Error,
                         DiagnosticSeverity::Warning => CodeLineMarker::Warning,
@@ -239,7 +239,6 @@ impl TypstStudioApp {
                         *entry = CodeLineMarker::Error;
                     }
                 }
-            }
         }
 
         let jump_target = self.pending_jump_line.take();

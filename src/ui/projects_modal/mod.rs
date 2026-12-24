@@ -261,8 +261,8 @@ impl TypstStudioApp {
             "typst_project_ctx",
             &mut self.projects_modal.ctx_menu,
             &ctx_items,
-        ) {
-            if let Some(pid) = self.projects_modal.ctx_project_id.clone() {
+        )
+            && let Some(pid) = self.projects_modal.ctx_project_id.clone() {
                 match act {
                     ProjectCtxAction::Open => {
                         self.open_project(&pid);
@@ -309,7 +309,6 @@ impl TypstStudioApp {
                     }
                 }
             }
-        }
 
         if close_modal {
             self.projects_modal_open = false;
@@ -439,8 +438,8 @@ impl TypstStudioApp {
                         }
                     });
 
-                if let Some(acc_id) = switch_to {
-                    if acc_id != self.active_account_id {
+                if let Some(acc_id) = switch_to
+                    && acc_id != self.active_account_id {
                         self.active_account_id = acc_id.clone();
                         self.projects_modal.current_folder_id = None;
                         self.projects_modal.search_query.clear();
@@ -449,7 +448,6 @@ impl TypstStudioApp {
                         self.config.last_account_id = Some(acc_id);
                         self.config.save();
                     }
-                }
 
                 ui.add_space(4.0);
                 paint_divider(ui, pal);
@@ -1345,8 +1343,8 @@ impl TypstStudioApp {
                             },
                             116.0,
                             28.0,
-                        ) {
-                            if let Some(dir) = rfd::FileDialog::new()
+                        )
+                            && let Some(dir) = rfd::FileDialog::new()
                                 .set_title(if is_es {
                                     "Seleccionar carpeta de plantilla Typst"
                                 } else {
@@ -1378,7 +1376,6 @@ impl TypstStudioApp {
                                     Err(e) => self.toast.show(e.to_string(), ToastKind::Error),
                                 }
                             }
-                        }
 
                         if small_secondary_icon_btn(
                             ui,
@@ -1387,8 +1384,8 @@ impl TypstStudioApp {
                             if is_es { "Subir .typ" } else { "Upload .typ" },
                             100.0,
                             28.0,
-                        ) {
-                            if let Some(file) = rfd::FileDialog::new()
+                        )
+                            && let Some(file) = rfd::FileDialog::new()
                                 .set_title(if is_es {
                                     "Seleccionar archivo .typ como plantilla"
                                 } else {
@@ -1420,7 +1417,6 @@ impl TypstStudioApp {
                                     Err(e) => self.toast.show(e.to_string(), ToastKind::Error),
                                 }
                             }
-                        }
                     });
                 });
 

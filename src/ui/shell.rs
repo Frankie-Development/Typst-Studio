@@ -43,12 +43,13 @@ impl TypstStudioApp {
                     TitleBarPill::version(&ver_pill),
                 ],
                 extra_buttons: &extra_btns,
-                update_button: None,
+                update_button: self.updater.titlebar_button(self.config.lang),
                 show_maximize: true,
                 show_settings_btn: true,
                 lang: self.config.lang,
             },
         ) {
+            TitleBarAction::OpenUpdate => self.updater.open_modal(),
             TitleBarAction::OpenSettings => self.options_win.open(),
             TitleBarAction::Close => self.config.save(),
             TitleBarAction::Extra(0) => {

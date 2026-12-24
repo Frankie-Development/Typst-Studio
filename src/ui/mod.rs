@@ -2,7 +2,7 @@ mod options;
 mod pdf_webview;
 mod projects_modal;
 mod shell;
-mod workspace;
+mod tabs;
 
 use crate::compiler::{
     OutlineItem, TypstDiagnostic, TypstWorker, WorkerRequest, WorkerResponse,
@@ -22,10 +22,11 @@ use studio_ui::{
     apply_egui_visuals, apply_win32_dwm_to_title, handle_window_resize_edges, render_toast_overlay,
     set_window_chrome_style, setup_fonts, sync_ui_visuals,
     widgets::{code_editor_id, handle_code_undo_redo_shortcuts, CodeUndoHistory},
-    OptionsWindowState, SidebarState, ThemePalette, ToastKind, ToastState,
+    AppUpdater, OptionsWindowState, SidebarState, StudioLang, ThemePalette, ToastKind, ToastState,
+    UpdateChannel, UpdatePollNotice, UpdaterConfig,
 };
-use workspace::files::ProjectFilesUiState;
-use workspace::issues::IssuesFilter;
+use tabs::workspace::files::ProjectFilesUiState;
+use tabs::workspace::issues::IssuesFilter;
 
 const COMPILE_DEBOUNCE_MS: u64 = 180;
 const AUTOSAVE_DEBOUNCE_MS: u64 = 900;
@@ -82,12 +83,6 @@ pub struct TypstStudioApp {
     pub(crate) outline_items: Vec<OutlineItem>,
     pub(crate) exporting: bool,
 
-    // Menú flotante de exportación (viewport independiente sobre WebView2)
-    pub(crate) preview_export_menu_open: bool,
-    pub(crate) preview_export_menu_anchor: Option<Rect>,
-    pub(crate) preview_export_menu_stage: u8,
-    pub(crate) preview_export_menu_toggled: bool,
-
     // Estado de los 4 paneles del workspace
     pub(crate) active_mode: WorkspaceMode,
     pub(crate) sidebar: SidebarState,
@@ -100,6 +95,7 @@ pub struct TypstStudioApp {
     pub(crate) pending_jump_line: Option<(usize, usize)>,
     pub(crate) code_undo: CodeUndoHistory,
     pub(crate) toast: ToastState,
+    pub(crate) updater: AppUpdater,
 
     // Estado visual del workspace
     pub(crate) active_project_name: String,
@@ -174,6 +170,16 @@ impl TypstStudioApp {
 
         let options_sidebar_compact = config.options_sidebar_compact;
         let code_undo = CodeUndoHistory::new(&active_file_content);
+        let mut updater = AppUpdater::new(UpdaterConfig {
+            owner: "HeroZaGa-Studios".to_string(),
+            repo: "Typst-Studio".to_string(),
+            current_version: env!("CARGO_PKG_VERSION").to_string(),
+            channel: UpdateChannel::Stable,
+            snooze_hours: 24,
+            show_modal_on_startup: true,
+            state_file_path: AppConfig::updater_state_path(),
+        });
+        updater.start_background_check(&cc.egui_ctx, false);
 
         Self {
             config,
@@ -207,10 +213,6 @@ impl TypstStudioApp {
             diagnostics: Vec::new(),
             outline_items: Vec::new(),
             exporting: false,
-            preview_export_menu_open: false,
-            preview_export_menu_anchor: None,
-            preview_export_menu_stage: 0,
-            preview_export_menu_toggled: false,
             active_mode: WorkspaceMode::Editor,
             sidebar: SidebarState::default(),
             options_win: OptionsWindowState::with_sidebar_compact(options_sidebar_compact),
@@ -222,6 +224,7 @@ impl TypstStudioApp {
             pending_jump_line: None,
             code_undo,
             toast: ToastState::default(),
+            updater,
             active_project_name,
             active_file_name,
             preview_fit_mode: studio_ui::widgets::ZoomFitMode::FitWidth,
@@ -420,8 +423,8 @@ impl TypstStudioApp {
     }
 
     fn poll_compiler(&mut self, ctx: &egui::Context) {
-        if self.active_file_dirty {
-            if let Some(edited) = self.last_edit_at {
+        if self.active_file_dirty
+            && let Some(edited) = self.last_edit_at {
                 let elapsed = edited.elapsed();
                 if elapsed >= Duration::from_millis(AUTOSAVE_DEBOUNCE_MS) {
                     self.save_active_file(false);
@@ -431,10 +434,9 @@ impl TypstStudioApp {
                     );
                 }
             }
-        }
 
-        if let Some(when) = self.pending_compile_at {
-            if self.compiler_fonts_ready {
+        if let Some(when) = self.pending_compile_at
+            && self.compiler_fonts_ready {
                 let now = Instant::now();
                 if now >= when {
                     self.pending_compile_at = None;
@@ -443,7 +445,6 @@ impl TypstStudioApp {
                     ctx.request_repaint_after(when - now);
                 }
             }
-        }
 
         while let Ok(resp) = self.compiler_worker.rx.try_recv() {
             match resp {
@@ -508,11 +509,10 @@ impl TypstStudioApp {
                         self.preview_invert_textures.clear();
                     }
 
-                    if thumb_updated {
-                        if let Some(ref pid) = self.active_project_id {
+                    if thumb_updated
+                        && let Some(ref pid) = self.active_project_id {
                             self.thumb_cache.invalidate(pid);
                         }
-                    }
                 }
                 WorkerResponse::CompileFailed {
                     seq,
@@ -558,22 +558,20 @@ impl TypstStudioApp {
                     self.preview_zoom = z.clamp(0.25, 4.0);
                 }
                 WebViewEvent::Undo => {
-                    if self.active_project_id.is_some() && !self.projects_modal_open {
-                        if let Some(cursor_opt) = self.code_undo.undo(&mut self.active_file_content)
+                    if self.active_project_id.is_some() && !self.projects_modal_open
+                        && let Some(cursor_opt) = self.code_undo.undo(&mut self.active_file_content)
                         {
                             sync_editor_cursor(ctx, ed_id, &self.active_file_content, cursor_opt);
                             self.mark_active_file_modified();
                         }
-                    }
                 }
                 WebViewEvent::Redo => {
-                    if self.active_project_id.is_some() && !self.projects_modal_open {
-                        if let Some(cursor_opt) = self.code_undo.redo(&mut self.active_file_content)
+                    if self.active_project_id.is_some() && !self.projects_modal_open
+                        && let Some(cursor_opt) = self.code_undo.redo(&mut self.active_file_content)
                         {
                             sync_editor_cursor(ctx, ed_id, &self.active_file_content, cursor_opt);
                             self.mark_active_file_modified();
                         }
-                    }
                 }
                 WebViewEvent::Save => {
                     self.save_active_file(true);
@@ -634,7 +632,8 @@ impl TypstStudioApp {
     fn render_secondary_windows(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         self.render_options_window(ctx, pal);
         self.render_projects_modal(ctx, pal);
-        self.render_preview_export_menu_viewport(ctx, pal);
+        self.updater
+            .render_modal(ctx, pal, APP_TITLE, self.config.lang);
     }
 }
 
@@ -656,6 +655,35 @@ impl eframe::App for TypstStudioApp {
         self.poll_compiler(&ctx);
         self.poll_webview_events(&ctx);
         self.handle_global_shortcuts(&ctx);
+
+        if let Some(notice) = self.updater.poll() {
+            let is_es = self.config.lang == StudioLang::Es;
+            match notice {
+                UpdatePollNotice::UpToDate => {
+                    self.toast.show(
+                        if is_es {
+                            "Typst Studio está actualizado"
+                        } else {
+                            "Typst Studio is up to date"
+                        },
+                        ToastKind::Success,
+                    );
+                }
+                UpdatePollNotice::UpdateFound(ver) => {
+                    self.toast.show(
+                        if is_es {
+                            format!("Nueva versión disponible: v{ver}")
+                        } else {
+                            format!("New version available: v{ver}")
+                        },
+                        ToastKind::Info,
+                    );
+                }
+                UpdatePollNotice::Error(err) => {
+                    self.toast.show(err, ToastKind::Error);
+                }
+            }
+        }
 
         self.config.window.capture_from_ctx(&ctx);
         set_window_chrome_style(&ctx, self.config.chrome_style);
@@ -703,6 +731,7 @@ impl eframe::App for TypstStudioApp {
             && !self.preview_svgs.is_empty()
             && self.preview_viewport_rect.is_some()
             && !self.projects_modal_open
+            && !self.updater.inner.modal.open
             && !is_minimized;
 
         self.preview_webview.sync(

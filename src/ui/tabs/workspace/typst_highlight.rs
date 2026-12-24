@@ -35,11 +35,10 @@ fn walk_node(
 
     if !has_children {
         let range = node.range();
-        if let Some(slice) = source.get(range) {
-            if !slice.is_empty() {
+        if let Some(slice) = source.get(range)
+            && !slice.is_empty() {
                 job.append(slice, 0.0, format_for_tag(current_tag, pal, font));
             }
-        }
     }
 }
 

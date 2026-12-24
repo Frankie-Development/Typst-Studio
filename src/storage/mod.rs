@@ -127,11 +127,10 @@ impl WorkspaceStore {
 
     pub fn load_accounts(&self) -> Vec<Account> {
         let path = self.accounts_file();
-        if let Ok(raw) = std::fs::read_to_string(&path) {
-            if let Ok(list) = serde_json::from_str::<Vec<Account>>(&raw) {
+        if let Ok(raw) = std::fs::read_to_string(&path)
+            && let Ok(list) = serde_json::from_str::<Vec<Account>>(&raw) {
                 return list;
             }
-        }
         Vec::new()
     }
 
@@ -221,13 +220,12 @@ impl WorkspaceStore {
 
     pub fn load_account_index(&self, account_id: &str) -> AccountIndex {
         let path = self.account_index_file(account_id);
-        if let Ok(raw) = std::fs::read_to_string(&path) {
-            if let Ok(mut idx) = serde_json::from_str::<AccountIndex>(&raw) {
+        if let Ok(raw) = std::fs::read_to_string(&path)
+            && let Ok(mut idx) = serde_json::from_str::<AccountIndex>(&raw) {
                 idx.projects
                     .retain(|p| self.project_files_dir(account_id, &p.id).is_dir());
                 return idx;
             }
-        }
         AccountIndex::default()
     }
 
@@ -250,11 +248,10 @@ impl WorkspaceStore {
             bail!("El nombre de la carpeta no puede estar vacío.");
         }
         let mut index = self.load_account_index(account_id);
-        if let Some(ref pid) = parent_id {
-            if !index.folders.iter().any(|f| &f.id == pid) {
+        if let Some(ref pid) = parent_id
+            && !index.folders.iter().any(|f| &f.id == pid) {
                 bail!("La carpeta padre no existe.");
             }
-        }
         let now = now_unix();
         let folder = Folder {
             id: generate_id("fld"),
@@ -355,11 +352,10 @@ impl WorkspaceStore {
         }
 
         let mut index = self.load_account_index(account_id);
-        if let Some(ref fid) = folder_id {
-            if !index.folders.iter().any(|f| &f.id == fid) {
+        if let Some(ref fid) = folder_id
+            && !index.folders.iter().any(|f| &f.id == fid) {
                 bail!("La carpeta destino no existe.");
             }
-        }
 
         let project_id = generate_id("prj");
         let files_dir = self.project_files_dir(account_id, &project_id);
@@ -445,11 +441,10 @@ impl WorkspaceStore {
         new_folder_id: Option<String>,
     ) -> Result<ProjectMeta> {
         let mut index = self.load_account_index(account_id);
-        if let Some(ref fid) = new_folder_id {
-            if !index.folders.iter().any(|f| &f.id == fid) {
+        if let Some(ref fid) = new_folder_id
+            && !index.folders.iter().any(|f| &f.id == fid) {
                 bail!("La carpeta destino no existe.");
             }
-        }
         let proj = index
             .projects
             .iter_mut()
@@ -822,12 +817,11 @@ impl WorkspaceStore {
 
     pub fn load_templates(&self) -> Vec<TemplateMeta> {
         let path = self.templates_index_file();
-        if let Ok(raw) = std::fs::read_to_string(&path) {
-            if let Ok(mut list) = serde_json::from_str::<Vec<TemplateMeta>>(&raw) {
+        if let Ok(raw) = std::fs::read_to_string(&path)
+            && let Ok(mut list) = serde_json::from_str::<Vec<TemplateMeta>>(&raw) {
                 list.retain(|t| self.template_files_dir(&t.id).is_dir());
                 return list;
             }
-        }
         Vec::new()
     }
 

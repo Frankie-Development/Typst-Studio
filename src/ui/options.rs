@@ -100,6 +100,11 @@ impl TypstStudioApp {
                         .size(12.0)
                         .color(pal.on_surface_muted),
                     );
+                    ui.add_space(10.0);
+                    paint_divider(ui, pal);
+                    ui.add_space(8.0);
+                    self.updater
+                        .render_about_update_row(ui, ctx, pal, self.config.lang);
                 }
             },
         );

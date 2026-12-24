@@ -5,7 +5,7 @@ mod outline;
 mod preview;
 mod typst_highlight;
 
-use super::{TypstStudioApp, WorkspaceMode};
+use super::super::{TypstStudioApp, WorkspaceMode};
 use eframe::egui;
 use egui::{CornerRadius, Margin, RichText, Stroke, Vec2};
 use studio_ui::{
