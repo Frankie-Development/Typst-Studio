@@ -467,3 +467,103 @@ fn collect_headings(
         cur += child.len();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::generate_id;
+
+    fn test_env_embedded() -> Arc<SharedCompilerEnv> {
+        let mut fonts = typst_kit::fonts::FontStore::new();
+        fonts.extend(typst_kit::fonts::embedded());
+        Arc::new(SharedCompilerEnv {
+            library: typst::utils::LazyHash::new(<typst::Library as typst::LibraryExt>::default()),
+            fonts,
+        })
+    }
+
+    #[test]
+    fn outline_extracts_nested_headings_and_lines() {
+        let src = "#set page(paper: \"a4\")\n\n= Introducción\nTexto\n== Arquitectura\n=== Detalles\n";
+        let outline = extract_outline_from_text("main.typ", src);
+        assert_eq!(outline.len(), 3);
+        assert_eq!(outline[0].level, 1);
+        assert_eq!(outline[0].title, "Introducción");
+        assert_eq!(outline[0].line, 3);
+        assert_eq!(outline[1].level, 2);
+        assert_eq!(outline[1].title, "Arquitectura");
+        assert_eq!(outline[1].line, 5);
+        assert_eq!(outline[2].level, 3);
+        assert_eq!(outline[2].title, "Detalles");
+        assert_eq!(outline[2].line, 6);
+    }
+
+    #[test]
+    fn embedded_compile_export_and_diagnostics() {
+        let env = test_env_embedded();
+        let tmp = std::env::temp_dir().join(format!("typst_studio_cmp_{}", generate_id("t")));
+        std::fs::create_dir_all(&tmp).expect("create temp dir");
+
+        let mut overrides = HashMap::new();
+        overrides.insert(
+            "main.typ".to_string(),
+            "= Prueba\nHola *Typst Studio*.\n".to_string(),
+        );
+
+        let pdf_out = tmp.join("prueba.pdf");
+        let png_out = tmp.join("prueba.png");
+        let svg_out = tmp.join("prueba.svg");
+
+        run_export(
+            &env,
+            tmp.clone(),
+            "main.typ",
+            overrides.clone(),
+            ExportFormat::Pdf,
+            &pdf_out,
+            144.0,
+        )
+        .expect("export PDF");
+        assert!(pdf_out.is_file());
+        assert!(std::fs::read(&pdf_out).unwrap().starts_with(b"%PDF"));
+
+        run_export(
+            &env,
+            tmp.clone(),
+            "main.typ",
+            overrides.clone(),
+            ExportFormat::Png,
+            &png_out,
+            144.0,
+        )
+        .expect("export PNG");
+        assert!(png_out.is_file());
+        assert!(std::fs::read(&png_out).unwrap().starts_with(b"\x89PNG"));
+
+        run_export(
+            &env,
+            tmp.clone(),
+            "main.typ",
+            overrides,
+            ExportFormat::Svg,
+            &svg_out,
+            144.0,
+        )
+        .expect("export SVG");
+        assert!(svg_out.is_file());
+        assert!(std::fs::read_to_string(&svg_out).unwrap().contains("<svg"));
+
+        // Verificar extracción de diagnóstico con archivo y línea en error de compilación
+        let mut bad_overrides = HashMap::new();
+        bad_overrides.insert("main.typ".to_string(), "= Ok\n#funcion_inexistente()\n".to_string());
+        let world = StudioWorld::new(env, tmp.clone(), "main.typ", bad_overrides).expect("world");
+        let warned = typst::compile::<PagedDocument>(&world);
+        let errs = warned.output.expect_err("expected compile error");
+        let diag = convert_diagnostic(&world, &errs[0]);
+        assert_eq!(diag.severity, DiagnosticSeverity::Error);
+        assert_eq!(diag.file.as_deref(), Some("main.typ"));
+        assert_eq!(diag.line, Some(2));
+
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+}

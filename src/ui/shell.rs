@@ -93,7 +93,9 @@ impl TypstStudioApp {
         );
 
         let is_es = self.config.lang == StudioLang::Es;
-        let issue_dot = if self.issues_count > 0 {
+        let issue_dot = if self.preview_has_errors {
+            Some(pal.red_disconnect)
+        } else if self.issues_count > 0 {
             Some(pal.amber_pause)
         } else {
             None

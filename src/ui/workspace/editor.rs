@@ -3,18 +3,16 @@ use crate::compiler::DiagnosticSeverity;
 use crate::ui::TypstStudioApp;
 use eframe::egui;
 use egui::text::{CCursor, CCursorRange};
-use egui::{
-    Align, Color32, CornerRadius, FontId, Id, Layout, Margin, Pos2, Rect, RichText, ScrollArea,
-    Sense, Stroke, Vec2,
-};
+use egui::{Align, FontId, Id, Layout, RichText, Vec2};
 use std::collections::HashMap;
 use studio_ui::{
     semibold,
-    widgets::{icon_btn, paint_divider},
+    widgets::{
+        char_to_byte_index, code_editor_id, icon_btn, paint_divider, render_code_editor,
+        CodeEditorConfig, CodeLineMarker,
+    },
     Icon, StudioLang, ThemePalette,
 };
-
-const EDITOR_ID_SALT: &str = "typst_main_code_editor";
 
 #[derive(Clone, Copy)]
 enum QuickInsert {
@@ -33,7 +31,7 @@ impl TypstStudioApp {
     pub(crate) fn render_editor_mode(&mut self, ui: &mut egui::Ui, pal: &ThemePalette) {
         let is_es = self.config.lang == StudioLang::Es;
 
-        // Cabecera: nombre de archivo + estado guardado + barra rápida de formato Typst
+        // Cabecera: nombre de archivo + estado guardado + ajuste de línea + botón guardar
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             let dirty_mark = if self.active_file_dirty { " •" } else { "" };
@@ -62,10 +60,36 @@ impl TypstStudioApp {
                     self.save_active_file(true);
                 }
 
+                // Toggle para ajustar texto al ancho del panel (Word Wrap)
+                let wrap_tip = if self.config.editor_word_wrap {
+                    if is_es {
+                        "Ajuste de texto activado (clic para desactivar y usar scroll horizontal)"
+                    } else {
+                        "Word wrap enabled (click to disable and use horizontal scroll)"
+                    }
+                } else if is_es {
+                    "Ajustar texto al ancho del panel (sin scroll horizontal)"
+                } else {
+                    "Wrap text to panel width (no horizontal scroll)"
+                };
+                if icon_btn(
+                    ui,
+                    pal,
+                    Icon::WrapText,
+                    wrap_tip,
+                    self.config.editor_word_wrap,
+                )
+                .clicked()
+                {
+                    self.config.editor_word_wrap = !self.config.editor_word_wrap;
+                    self.config.save();
+                }
+
+                ui.add_space(4.0);
                 ui.label(
                     RichText::new(format!(
                         "{} {}",
-                        self.active_file_content.lines().count().max(1),
+                        self.active_file_content.split('\n').count().max(1),
                         if is_es { "lín." } else { "lines" }
                     ))
                     .size(11.0)
@@ -74,7 +98,7 @@ impl TypstStudioApp {
             });
         });
 
-        // Barra rápida de formato Typst (referencia Imagen 2)
+        // Barra rápida de formato Typst
         let mut quick_action: Option<QuickInsert> = None;
         if self.active_project_id.is_some() {
             ui.horizontal(|ui| {
@@ -213,16 +237,17 @@ impl TypstStudioApp {
             return;
         }
 
-        let editor_id = Id::unique(EDITOR_ID_SALT);
-
-        // Aplicar inserción rápida de formato Typst sobre la selección o posición actual del cursor
+        let ed_id = code_editor_id("typst_main_code_editor");
         if let Some(action) = quick_action {
-            apply_quick_insert(ui.ctx(), editor_id, &mut self.active_file_content, action);
+            let new_cursor =
+                apply_quick_insert(ui.ctx(), ed_id, &mut self.active_file_content, action);
+            self.code_undo
+                .record(&self.active_file_content, Some(new_cursor), true);
             self.mark_active_file_modified();
         }
 
-        // Mapa de diagnósticos por línea del archivo actual para colorear el gutter
-        let mut line_diag_map: HashMap<usize, DiagnosticSeverity> = HashMap::new();
+        // Marcadores de diagnóstico por línea del archivo activo
+        let mut line_markers: HashMap<usize, CodeLineMarker> = HashMap::new();
         for d in &self.diagnostics {
             let matches_file = d
                 .file
@@ -231,202 +256,48 @@ impl TypstStudioApp {
                 .unwrap_or(true);
             if matches_file {
                 if let Some(l) = d.line {
-                    let entry = line_diag_map.entry(l).or_insert(d.severity);
-                    if d.severity == DiagnosticSeverity::Error {
-                        *entry = DiagnosticSeverity::Error;
+                    let marker = match d.severity {
+                        DiagnosticSeverity::Error => CodeLineMarker::Error,
+                        DiagnosticSeverity::Warning => CodeLineMarker::Warning,
+                    };
+                    let entry = line_markers.entry(l).or_insert(marker);
+                    if marker == CodeLineMarker::Error {
+                        *entry = CodeLineMarker::Error;
                     }
                 }
             }
         }
 
-        let font = FontId::monospace(13.0);
-        let row_h = ui.fonts_mut(|f| f.row_height(&font)).max(16.0);
-        let line_count = self.active_file_content.split('\n').count().max(1);
-        let digits = line_count.to_string().len().max(2);
-        let gutter_w = (digits as f32 * 8.5 + 24.0).clamp(38.0, 68.0);
-
-        // Si hay un salto pendiente desde Outline o Issues, calcular offset vertical y posicionar cursor
         let jump_target = self.pending_jump_line.take();
-        let jump_scroll_y = jump_target.map(|(line, _)| {
-            ((line.saturating_sub(4)) as f32 * row_h).max(0.0)
-        });
-
         let avail = ui.available_size();
-        let editor_bg = if pal.is_dark {
-            Color32::from_rgb(24, 26, 32)
-        } else {
-            pal.surface
+        let font = FontId::monospace(13.0);
+        let pal_copy = *pal;
+
+        let cfg = CodeEditorConfig {
+            font_size: 13.0,
+            word_wrap: self.config.editor_word_wrap,
+            read_only: false,
+            show_line_numbers: true,
+            line_markers: Some(&line_markers),
+            jump_to_line: jump_target,
         };
-        let gutter_bg = if pal.is_dark {
-            Color32::from_rgb(20, 22, 27)
-        } else {
-            pal.surface_elevated
-        };
 
-        egui::Frame::new()
-            .fill(editor_bg)
-            .stroke(Stroke::new(1.0, pal.outline))
-            .corner_radius(CornerRadius::same(8))
-            .inner_margin(Margin::same(4))
-            .show(ui, |ui| {
-                let inner_w = (avail.x - 8.0).max(160.0);
-                let inner_h = (avail.y - 8.0).max(120.0);
-                ui.set_min_size(Vec2::new(inner_w, inner_h));
-                ui.set_max_size(Vec2::new(inner_w, inner_h));
+        let resp = render_code_editor(
+            ui,
+            pal,
+            "typst_main_code_editor",
+            &mut self.active_file_content,
+            Vec2::new(avail.x.max(160.0), avail.y.max(120.0)),
+            &cfg,
+            |text, wrap_w| highlight_typst(text, &pal_copy, &font, wrap_w),
+        );
 
-                let mut scroll = ScrollArea::vertical()
-                    .id_salt("typst_code_editor_scroll")
-                    .auto_shrink([false, false]);
-                if let Some(y) = jump_scroll_y {
-                    scroll = scroll.vertical_scroll_offset(y);
-                }
-
-                scroll.show(ui, |ui| {
-                    let content_h = (line_count as f32 * row_h + 16.0).max(inner_h);
-                    let code_w = (inner_w - gutter_w - 16.0).max(120.0);
-
-                    ui.horizontal_top(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::ZERO;
-
-                        // Gutter de números de línea con indicadores de error/advertencia
-                        let (gutter_rect, _) = ui.allocate_exact_size(
-                            Vec2::new(gutter_w, content_h),
-                            Sense::hover(),
-                        );
-                        ui.painter().rect_filled(
-                            gutter_rect,
-                            CornerRadius {
-                                nw: 6,
-                                sw: 6,
-                                ne: 0,
-                                se: 0,
-                            },
-                            gutter_bg,
-                        );
-                        ui.painter().line_segment(
-                            [
-                                Pos2::new(gutter_rect.right(), gutter_rect.top()),
-                                Pos2::new(gutter_rect.right(), gutter_rect.bottom()),
-                            ],
-                            Stroke::new(1.0, pal.outline),
-                        );
-
-                        // Pintar solo las líneas visibles en el clip_rect para máximo rendimiento
-                        let clip = ui.clip_rect();
-                        let top_pad = 4.0;
-                        let first_vis = (((clip.top() - gutter_rect.top() - top_pad) / row_h)
-                            .floor()
-                            .max(0.0)) as usize;
-                        let last_vis = (((clip.bottom() - gutter_rect.top() - top_pad) / row_h)
-                            .ceil()
-                            .max(0.0) as usize)
-                            .min(line_count);
-
-                        for idx in first_vis..last_vis {
-                            let line_no = idx + 1;
-                            let y = gutter_rect.top() + top_pad + idx as f32 * row_h;
-                            let line_rect = Rect::from_min_size(
-                                Pos2::new(gutter_rect.left(), y),
-                                Vec2::new(gutter_w, row_h),
-                            );
-
-                            let text_col = match line_diag_map.get(&line_no) {
-                                Some(DiagnosticSeverity::Error) => {
-                                    ui.painter().circle_filled(
-                                        Pos2::new(line_rect.left() + 7.0, line_rect.center().y),
-                                        3.0,
-                                        pal.red_disconnect,
-                                    );
-                                    pal.red_disconnect
-                                }
-                                Some(DiagnosticSeverity::Warning) => {
-                                    ui.painter().circle_filled(
-                                        Pos2::new(line_rect.left() + 7.0, line_rect.center().y),
-                                        3.0,
-                                        pal.amber_pause,
-                                    );
-                                    pal.amber_pause
-                                }
-                                None => pal.on_surface_muted.gamma_multiply(0.75),
-                            };
-
-                            let gal = ui.painter().layout_no_wrap(
-                                line_no.to_string(),
-                                font.clone(),
-                                text_col,
-                            );
-                            ui.painter().galley(
-                                Pos2::new(
-                                    gutter_rect.right() - gal.size().x - 7.0,
-                                    (line_rect.center().y - gal.size().y * 0.5).round(),
-                                ),
-                                gal,
-                                text_col,
-                            );
-                        }
-
-                        ui.add_space(6.0);
-
-                        // Editor con resaltado de sintaxis Typst (wrap desactivado para mantener 1:1 con números de línea)
-                        let pal_copy = *pal;
-                        let font_copy = font.clone();
-                        let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, _wrap: f32| {
-                            let job = highlight_typst(buf.as_str(), &pal_copy, &font_copy, f32::INFINITY);
-                            ui.fonts_mut(|f| f.layout_job(job))
-                        };
-
-                        let output = egui::TextEdit::multiline(&mut self.active_file_content)
-                            .id(editor_id)
-                            .font(font.clone())
-                            .code_editor()
-                            .frame(egui::Frame::NONE)
-                            .margin(Margin::symmetric(2, 4))
-                            .lock_focus(true)
-                            .desired_width(code_w)
-                            .layouter(&mut layouter)
-                            .show(ui);
-
-                        if output.response.changed() {
-                            self.mark_active_file_modified();
-                        }
-
-                        // Posicionar cursor si hubo salto desde Outline o Issues
-                        if let Some((target_line, target_col)) = jump_target {
-                            let char_idx =
-                                line_col_to_char_index(&self.active_file_content, target_line, target_col);
-                            let mut state = output.state;
-                            state
-                                .cursor
-                                .set_char_range(Some(CCursorRange::one(CCursor::new(char_idx))));
-                            state.store(ui.ctx(), editor_id);
-                            ui.ctx().memory_mut(|m| m.request_focus(editor_id));
-                        }
-                    });
-                });
-            });
-    }
-}
-
-fn line_col_to_char_index(text: &str, line_1based: usize, col_1based: usize) -> usize {
-    let target_line = line_1based.saturating_sub(1);
-    let target_col = col_1based.saturating_sub(1);
-    let mut char_idx = 0usize;
-
-    for (cur_line, line) in text.split('\n').enumerate() {
-        if cur_line == target_line {
-            let line_chars = line.chars().count();
-            return char_idx + target_col.min(line_chars);
+        if resp.changed {
+            self.code_undo
+                .record(&self.active_file_content, resp.cursor_char_index, false);
+            self.mark_active_file_modified();
         }
-        char_idx += line.chars().count() + 1;
     }
-    text.chars().count()
-}
-
-fn char_to_byte_index(text: &str, char_idx: usize) -> usize {
-    text.char_indices()
-        .nth(char_idx)
-        .map(|(b, _)| b)
-        .unwrap_or(text.len())
 }
 
 fn apply_quick_insert(
@@ -434,7 +305,7 @@ fn apply_quick_insert(
     editor_id: Id,
     buf: &mut String,
     action: QuickInsert,
-) {
+) -> usize {
     let total_chars = buf.chars().count();
     let (sel_start, sel_end) = egui::TextEdit::load_state(ctx, editor_id)
         .and_then(|s| s.cursor.char_range())
@@ -547,5 +418,25 @@ fn apply_quick_insert(
             .set_char_range(Some(CCursorRange::one(CCursor::new(new_cursor))));
         state.store(ctx, editor_id);
         ctx.memory_mut(|m| m.request_focus(editor_id));
+    }
+    new_cursor
+}
+
+#[cfg(test)]
+mod tests {
+    use studio_ui::widgets::{char_to_byte_index, line_col_to_char_index};
+
+    #[test]
+    fn line_col_and_byte_index_handle_utf8() {
+        let txt = "Línea 1\nAño 2026\nFin";
+        let idx = line_col_to_char_index(txt, 2, 1);
+        assert_eq!(idx, 8);
+        let b = char_to_byte_index(txt, idx);
+        assert_eq!(&txt[b..b + 1], "A");
+
+        let idx2 = line_col_to_char_index(txt, 2, 3);
+        assert_eq!(idx2, 10);
+        let b2 = char_to_byte_index(txt, idx2);
+        assert_eq!(&txt[b2..b2 + 1], "o");
     }
 }

@@ -8,6 +8,10 @@ fn default_split_ratio() -> f32 {
     0.50
 }
 
+fn default_files_split_ratio() -> f32 {
+    0.40
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AppConfig {
     #[serde(default)]
@@ -24,6 +28,10 @@ pub struct AppConfig {
     pub window: WindowPlacement,
     #[serde(default = "default_split_ratio")]
     pub split_ratio: f32,
+    #[serde(default = "default_files_split_ratio")]
+    pub files_split_ratio: f32,
+    #[serde(default)]
+    pub editor_word_wrap: bool,
     #[serde(default)]
     pub preview_dark_page: bool,
     #[serde(default)]
@@ -42,6 +50,8 @@ impl Default for AppConfig {
             options_sidebar_compact: false,
             window: WindowPlacement::default(),
             split_ratio: default_split_ratio(),
+            files_split_ratio: default_files_split_ratio(),
+            editor_word_wrap: false,
             preview_dark_page: false,
             last_account_id: None,
             last_project_id: None,

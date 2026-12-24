@@ -603,42 +603,43 @@ impl TypstStudioApp {
         let eased = 1.0 - (1.0 - t).powi(3);
         let offset_x = eased * w;
 
-        // Vista 1: Explorador de carpetas y proyectos
+        // Vista 1: Explorador de carpetas y proyectos (usa `new_child` para no expandir el Frame padre)
         if t < 0.999 {
             let v1_rect = Rect::from_min_size(
-                Pos2::new(container_rect.left() - offset_x, container_rect.top()),
+                Pos2::new((container_rect.left() - offset_x).round(), container_rect.top()),
                 Vec2::new(w, h),
             );
-            ui.scope_builder(
+            let mut v1_ui = ui.new_child(
                 egui::UiBuilder::new()
+                    .id_salt("projects_modal_swipe_v1")
                     .max_rect(v1_rect)
                     .layout(Layout::top_down(Align::Min)),
-                |ui| {
-                    ui.set_clip_rect(container_rect);
-                    if self.render_projects_browser_view(ui, ctx, pal, w, h) {
-                        close_modal = true;
-                    }
-                },
             );
+            v1_ui.set_clip_rect(ui.clip_rect().intersect(container_rect));
+            if self.render_projects_browser_view(&mut v1_ui, ctx, pal, w, h) {
+                close_modal = true;
+            }
         }
 
         // Vista 2: Configurador de nuevo proyecto + Plantillas (entra desde la derecha)
         if t > 0.001 {
             let v2_rect = Rect::from_min_size(
-                Pos2::new(container_rect.left() + w - offset_x, container_rect.top()),
+                Pos2::new(
+                    (container_rect.left() + w - offset_x).round(),
+                    container_rect.top(),
+                ),
                 Vec2::new(w, h),
             );
-            ui.scope_builder(
+            let mut v2_ui = ui.new_child(
                 egui::UiBuilder::new()
+                    .id_salt("projects_modal_swipe_v2")
                     .max_rect(v2_rect)
                     .layout(Layout::top_down(Align::Min)),
-                |ui| {
-                    ui.set_clip_rect(container_rect);
-                    if self.render_create_project_view(ui, pal, w, h) {
-                        close_modal = true;
-                    }
-                },
             );
+            v2_ui.set_clip_rect(ui.clip_rect().intersect(container_rect));
+            if self.render_create_project_view(&mut v2_ui, pal, w, h) {
+                close_modal = true;
+            }
         }
 
         close_modal

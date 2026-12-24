@@ -18,8 +18,9 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use studio_ui::{
     apply_egui_visuals, apply_win32_dwm_to_title, handle_window_resize_edges, render_toast_overlay,
-    set_window_chrome_style, setup_fonts, sync_ui_visuals, OptionsWindowState, SidebarState,
-    ThemePalette, ToastKind, ToastState,
+    set_window_chrome_style, setup_fonts, sync_ui_visuals,
+    widgets::{code_editor_id, handle_code_undo_redo_shortcuts, CodeUndoHistory},
+    OptionsWindowState, SidebarState, ThemePalette, ToastKind, ToastState,
 };
 use workspace::files::ProjectFilesUiState;
 use workspace::issues::IssuesFilter;
@@ -83,6 +84,7 @@ pub struct TypstStudioApp {
     pub(crate) files_ui: ProjectFilesUiState,
     pub(crate) issues_filter: IssuesFilter,
     pub(crate) pending_jump_line: Option<(usize, usize)>,
+    pub(crate) code_undo: CodeUndoHistory,
     pub(crate) toast: ToastState,
 
     // Estado visual del workspace
@@ -155,6 +157,7 @@ impl TypstStudioApp {
         config.last_project_id = active_project_id.clone();
 
         let options_sidebar_compact = config.options_sidebar_compact;
+        let code_undo = CodeUndoHistory::new(&active_file_content);
 
         Self {
             config,
@@ -191,6 +194,7 @@ impl TypstStudioApp {
             files_ui: ProjectFilesUiState::default(),
             issues_filter: IssuesFilter::All,
             pending_jump_line: None,
+            code_undo,
             toast: ToastState::default(),
             active_project_name,
             active_file_name,
@@ -236,6 +240,7 @@ impl TypstStudioApp {
             self.active_project_name = proj.name;
             self.active_file_name = proj.main_file;
             self.active_file_content = text;
+            self.code_undo.reset(&self.active_file_content);
             self.active_file_dirty = false;
             self.last_edit_at = None;
             self.files_ui.reset_for_project();
@@ -272,6 +277,7 @@ impl TypstStudioApp {
             Ok(text) => {
                 self.active_file_name = rel_path.to_string();
                 self.active_file_content = text;
+                self.code_undo.reset(&self.active_file_content);
                 self.active_file_dirty = false;
                 self.last_edit_at = None;
                 self.pending_jump_line = None;
@@ -489,6 +495,20 @@ impl TypstStudioApp {
     }
 
     fn handle_global_shortcuts(&mut self, ctx: &egui::Context) {
+        // Deshacer / Rehacer (Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y) sin necesidad de hacer clic en el código
+        if self.active_project_id.is_some() && !self.projects_modal_open {
+            let ed_id = code_editor_id("typst_main_code_editor");
+            if handle_code_undo_redo_shortcuts(
+                ctx,
+                ed_id,
+                &mut self.active_file_content,
+                &mut self.code_undo,
+                true,
+            ) {
+                self.mark_active_file_modified();
+            }
+        }
+
         let (save, toggle_projects, zoom_in, zoom_out, zoom_reset) = ctx.input(|i| {
             let ctrl = i.modifiers.ctrl || i.modifiers.command;
             (

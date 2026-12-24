@@ -743,6 +743,62 @@ impl WorkspaceStore {
         Ok(new_rel)
     }
 
+    /// Mueve un archivo o subcarpeta dentro de `projects/<id>/files/` hacia `dest_dir_rel`
+    /// (`""` representa la raíz del proyecto).
+    pub fn move_project_entry(
+        &self,
+        account_id: &str,
+        project_id: &str,
+        src_rel_path: &str,
+        dest_dir_rel: &str,
+    ) -> Result<String> {
+        let norm_src = normalize_rel_path(src_rel_path)?;
+        if norm_src.is_empty() {
+            bail!("Ruta origen inválida.");
+        }
+        let norm_dest = if dest_dir_rel.trim().is_empty() {
+            String::new()
+        } else {
+            normalize_rel_path(dest_dir_rel)?
+        };
+
+        // Impedir mover una carpeta dentro de sí misma o de sus descendientes
+        if !norm_dest.is_empty()
+            && (norm_dest == norm_src || norm_dest.starts_with(&format!("{norm_src}/")))
+        {
+            bail!("No puedes mover una carpeta dentro de sí misma.");
+        }
+
+        let name = norm_src
+            .rsplit_once('/')
+            .map(|(_, n)| n)
+            .unwrap_or(&norm_src);
+        let new_rel = if norm_dest.is_empty() {
+            name.to_string()
+        } else {
+            format!("{norm_dest}/{name}")
+        };
+        if new_rel == norm_src {
+            return Ok(norm_src);
+        }
+
+        let base = self.project_files_dir(account_id, project_id);
+        let src = resolve_safe_rel_path(&base, &norm_src)?;
+        let dst = resolve_safe_rel_path(&base, &new_rel)?;
+        if !src.exists() {
+            bail!("El elemento origen no existe.");
+        }
+        if dst.exists() {
+            bail!("Ya existe '{name}' en la carpeta destino.");
+        }
+        if let Some(parent) = dst.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::rename(src, dst)?;
+        let _ = self.touch_project(account_id, project_id);
+        Ok(new_rel)
+    }
+
     pub fn delete_project_entry(
         &self,
         account_id: &str,
