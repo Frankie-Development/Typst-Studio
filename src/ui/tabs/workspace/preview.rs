@@ -53,7 +53,8 @@ impl TypstStudioApp {
         let is_es = self.config.lang == StudioLang::Es;
         let has_project = self.active_project_id.is_some();
 
-        card_frame(pal).show(ui, |ui| {
+        let card_resp = card_frame(pal)
+            .show(ui, |ui| {
             let card_inner = ui.available_size();
             let cw = card_inner.x.max(120.0);
             let ch = card_inner.y.max(120.0);
@@ -377,7 +378,24 @@ impl TypstStudioApp {
                             });
                         }
                     });
+            })
+            .response;
+
+        // Si el usuario hace clic en el panel de vista previa, quitar foco del editor de código
+        // para permitir usar Espacio + arrastrar sin escribir espacios en el archivo.
+        let clicked_preview_card = ui.ctx().input(|i| {
+            i.pointer.any_pressed()
+                && i.pointer
+                    .interact_pos()
+                    .is_some_and(|p| card_resp.rect.contains(p))
+        });
+        if clicked_preview_card {
+            ui.ctx().memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
+                }
             });
+        }
     }
 
     /// Lienzo fallback (non-Windows o sin WebView2) con los mismos controles que RenderCV Studio:
@@ -540,8 +558,20 @@ impl TypstStudioApp {
             self.preview_scroll.y -= wheel_px.y;
         }
 
-        // Navegación con cursor de manito por defecto (arrastrar con botón izquierdo o central)
-        let _ = (space_down, primary_pressed, primary_down, middle_down);
+        // Al hacer clic o arrastrar en el lienzo de vista previa, quitar foco del editor de código
+        if canvas_resp.clicked()
+            || canvas_resp.drag_started()
+            || (pointer_in_canvas && primary_pressed)
+        {
+            ui.ctx().memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
+                }
+            });
+        }
+
+        // Navegación con cursor de manito por defecto (arrastrar con botón izquierdo, Espacio + arrastrar o botón central)
+        let _ = (space_down, primary_down, middle_down);
         let dragging_pan = canvas_resp.dragged_by(egui::PointerButton::Primary)
             || canvas_resp.dragged_by(egui::PointerButton::Middle);
         self.preview_panning = dragging_pan;

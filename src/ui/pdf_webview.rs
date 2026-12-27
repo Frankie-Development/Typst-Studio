@@ -13,6 +13,7 @@ use egui::{Color32, Rect};
 
 #[derive(Clone, Debug)]
 pub enum WebViewEvent {
+    PreviewInteracted,
     ZoomChanged(f32),
     Undo,
     Redo,
@@ -42,6 +43,7 @@ pub struct PreviewWebViewHost {
     last_fit_mode: studio_ui::widgets::ZoomFitMode,
     last_page_mode: studio_ui::widgets::DocumentPreviewMode,
     last_toast: Option<(String, Color32, Color32, Color32)>,
+    last_egui_focused: Option<egui::Id>,
     events: Arc<Mutex<Vec<WebViewEvent>>>,
 }
 
@@ -60,6 +62,7 @@ impl Default for PreviewWebViewHost {
             last_fit_mode: studio_ui::widgets::ZoomFitMode::FitWidth,
             last_page_mode: studio_ui::widgets::DocumentPreviewMode::Light,
             last_toast: None,
+            last_egui_focused: None,
             events: Arc::new(Mutex::new(Vec::new())),
         }
     }
@@ -169,6 +172,7 @@ impl PreviewWebViewHost {
                         rest.parse::<f32>().ok().map(WebViewEvent::ZoomChanged)
                     } else {
                         match body.as_str() {
+                            "cmd:preview_focus" => Some(WebViewEvent::PreviewInteracted),
                             "cmd:undo" => Some(WebViewEvent::Undo),
                             "cmd:redo" => Some(WebViewEvent::Redo),
                             "cmd:save" => Some(WebViewEvent::Save),
@@ -260,17 +264,22 @@ impl PreviewWebViewHost {
                 self.last_visible = true;
             }
 
-            // Devolver foco de teclado al HWND padre (egui) al hacer clic fuera del WebView
-            // o cuando un TextEdit de egui solicita teclado.
+            // Devolver foco de teclado al HWND padre (egui) solo cuando el usuario hace clic
+            // fuera del WebView o cuando un nuevo widget de egui toma foco (evita robar foco
+            // al hacer clic sobre la vista previa para usar Espacio + arrastrar).
             let clicked_outside_wv = ctx.input(|i| {
                 i.pointer.any_pressed()
                     && i.pointer
                         .interact_pos()
                         .is_some_and(|p| !rect.contains(p))
             });
-            if clicked_outside_wv || ctx.egui_wants_keyboard_input() {
+            let cur_egui_focused = ctx.memory(|m| m.focused());
+            let egui_gained_focus =
+                cur_egui_focused.is_some() && cur_egui_focused != self.last_egui_focused;
+            if clicked_outside_wv || egui_gained_focus {
                 let _ = wv.focus_parent();
             }
+            self.last_egui_focused = cur_egui_focused;
         }
     }
 
@@ -430,7 +439,7 @@ fn build_viewer_html(
 </style>
 </head>
 <body>
-<div id="viewport"><div id="pages" class="{dark_cls}"></div></div>
+<div id="viewport" tabindex="-1"><div id="pages" class="{dark_cls}"></div></div>
 <div id="ts-toast"></div>
 <script>
 (function() {{
@@ -556,12 +565,21 @@ fn build_viewer_html(
     }}
   }}, {{ passive: false }});
 
-  // Navegación con cursor de manito por defecto (arrastrar con botón izquierdo o central)
+  // Navegación con cursor de manito por defecto (arrastrar con botón izquierdo, Espacio + arrastrar o botón central)
   // + Reenvío de Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y / Ctrl+S / Ctrl+P al editor
+  let spaceDown = false;
   let dragging = false;
   let lastX = 0, lastY = 0;
 
   window.addEventListener('keydown', function(e) {{
+    if (e.code === 'Space' || e.key === ' ') {{
+      e.preventDefault();
+      if (!e.repeat) {{
+        spaceDown = true;
+        if (!dragging) vp.classList.add('grab');
+      }}
+      return;
+    }}
     const mod = e.ctrlKey || e.metaKey;
     if (mod && !e.altKey) {{
       const k = (e.key || '').toLowerCase();
@@ -593,12 +611,22 @@ fn build_viewer_html(
     }}
   }}, {{ capture: true }});
 
+  window.addEventListener('keyup', function(e) {{
+    if (e.code === 'Space' || e.key === ' ') {{
+      e.preventDefault();
+      spaceDown = false;
+    }}
+  }}, {{ capture: true }});
+
   window.addEventListener('blur', function() {{
+    spaceDown = false;
     dragging = false;
     vp.classList.remove('grabbing');
   }});
 
   vp.addEventListener('mousedown', function(e) {{
+    vp.focus({{ preventScroll: true }});
+    if (window.ipc) window.ipc.postMessage('cmd:preview_focus');
     if (e.button === 0 || e.button === 1) {{
       e.preventDefault();
       dragging = true;

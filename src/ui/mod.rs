@@ -541,6 +541,13 @@ impl TypstStudioApp {
         let ed_id = code_editor_id("typst_main_code_editor");
         for ev in events {
             match ev {
+                WebViewEvent::PreviewInteracted => {
+                    ctx.memory_mut(|m| {
+                        if let Some(id) = m.focused() {
+                            m.surrender_focus(id);
+                        }
+                    });
+                }
                 WebViewEvent::ZoomChanged(z) => {
                     self.preview_fit_mode = studio_ui::widgets::ZoomFitMode::Custom;
                     self.preview_zoom = z.clamp(0.25, 4.0);
