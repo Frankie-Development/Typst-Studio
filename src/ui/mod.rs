@@ -76,6 +76,7 @@ pub struct TypstStudioApp {
     pub(crate) compile_seq: u64,
     pub(crate) pending_compile_at: Option<Instant>,
     pub(crate) preview_compiling: bool,
+    pub(crate) compile_started_at: Option<Instant>,
     pub(crate) preview_has_errors: bool,
     pub(crate) last_compile_ms: u128,
     pub(crate) preview_webview: PreviewWebViewHost,
@@ -201,6 +202,7 @@ impl TypstStudioApp {
             compile_seq: 0,
             pending_compile_at,
             preview_compiling: false,
+            compile_started_at: None,
             preview_has_errors: false,
             last_compile_ms: 0,
             preview_webview: PreviewWebViewHost::default(),
@@ -515,6 +517,7 @@ impl TypstStudioApp {
         };
         self.compile_seq = self.compile_seq.wrapping_add(1);
         self.preview_compiling = true;
+        self.compile_started_at = Some(Instant::now());
         let root_dir = self
             .store
             .project_files_dir(&self.active_account_id, proj_id);
@@ -588,6 +591,7 @@ impl TypstStudioApp {
                         continue;
                     }
                     self.preview_compiling = false;
+                    self.compile_started_at = None;
                     self.preview_has_errors = false;
                     self.last_compile_ms = elapsed_ms;
                     self.issues_count = diagnostics.len();
@@ -644,6 +648,7 @@ impl TypstStudioApp {
                         continue;
                     }
                     self.preview_compiling = false;
+                    self.compile_started_at = None;
                     self.preview_has_errors = true;
                     self.last_compile_ms = elapsed_ms;
                     self.issues_count = diagnostics.len();
@@ -963,14 +968,19 @@ impl eframe::App for TypstStudioApp {
 
         self.render_secondary_windows(&ctx, &pal);
 
-        // Sincronizar WebView2 vectorial (se oculta automáticamente si el Modal de Proyectos está abierto o la ventana minimizada)
+        // Sincronizar WebView2 vectorial (se oculta ante cualquier modal, menú contextual o ventana minimizada)
         let is_minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        let has_overlay_open = self.projects_modal_open
+            || self.options_win.open
+            || self.import_menu.open
+            || self.files_ui.ctx_menu.open
+            || self.files_ui.fx_popover.is_some()
+            || self.editor_search.py_menu.open
+            || self.updater.inner.modal.open;
         let should_show_wv = self.webview_available
             && !self.preview_svgs.is_empty()
             && self.preview_viewport_rect.is_some()
-            && !self.projects_modal_open
-            && !self.import_menu.open
-            && !self.updater.inner.modal.open
+            && !has_overlay_open
             && !is_minimized;
 
         self.preview_webview.sync(

@@ -339,43 +339,74 @@ impl TypstStudioApp {
                             // Fallback rasterizado con controles idénticos a RenderCV Studio
                             self.render_preview_fallback_canvas(ui, pal, inner_w, avail_h);
                         } else {
-                            // Estado de carga inicial o documento vacío
-                            ui.centered_and_justified(|ui| {
-                                ui.vertical_centered(|ui| {
-                                    if !self.compiler_fonts_ready || self.preview_compiling {
-                                        let (sr, _) = ui
-                                            .allocate_exact_size(Vec2::splat(28.0), Sense::hover());
-                                        paint_spinner(ui, sr.center(), 11.0, 2.2, pal.accent);
-                                        ui.ctx().request_repaint();
-                                        ui.add_space(6.0);
-                                        ui.label(
-                                            RichText::new(if !self.compiler_fonts_ready {
-                                                if is_es {
-                                                    "Indexando fuentes del sistema..."
-                                                } else {
-                                                    "Indexing system fonts..."
-                                                }
-                                            } else if is_es {
-                                                "Compilando documento..."
-                                            } else {
-                                                "Compiling document..."
-                                            })
-                                            .size(12.0)
-                                            .color(pal.on_surface_muted),
-                                        );
+                            // Estado de carga inicial o documento vacío: centrado geométrico real
+                            let (rect, _) = ui.allocate_exact_size(
+                                Vec2::new(inner_w, avail_h),
+                                Sense::hover(),
+                            );
+                            let center = rect.center();
+                            if !self.compiler_fonts_ready || self.preview_compiling {
+                                let spinner_center = Pos2::new(center.x, center.y - 16.0);
+                                paint_spinner(ui, spinner_center, 11.0, 2.2, pal.accent);
+                                ui.ctx().request_repaint();
+
+                                let elapsed_secs = self
+                                    .compile_started_at
+                                    .map(|t| t.elapsed().as_secs_f32())
+                                    .unwrap_or(0.0);
+
+                                let label_txt = if !self.compiler_fonts_ready {
+                                    if is_es {
+                                        "Indexando fuentes del sistema..."
                                     } else {
-                                        ui.label(
-                                            RichText::new(if is_es {
-                                                "Vista previa en tiempo real"
-                                            } else {
-                                                "Real-time preview"
-                                            })
-                                            .size(12.5)
-                                            .color(pal.on_surface_muted),
-                                        );
+                                        "Indexing system fonts..."
                                     }
-                                });
-                            });
+                                } else if is_es {
+                                    "Compilando documento..."
+                                } else {
+                                    "Compiling document..."
+                                };
+                                ui.painter().text(
+                                    Pos2::new(center.x, center.y + 10.0),
+                                    egui::Align2::CENTER_CENTER,
+                                    label_txt,
+                                    egui::FontId::proportional(12.0),
+                                    pal.on_surface_muted,
+                                );
+
+                                if self.compiler_fonts_ready && elapsed_secs >= 2.5 {
+                                    let diag_txt = if is_es {
+                                        format!(
+                                            "Tardando {:.1}s · revisa rutas de imágenes, efectos FX o descarga @preview",
+                                            elapsed_secs
+                                        )
+                                    } else {
+                                        format!(
+                                            "Taking {:.1}s · check image paths, FX rules or @preview download",
+                                            elapsed_secs
+                                        )
+                                    };
+                                    ui.painter().text(
+                                        Pos2::new(center.x, center.y + 30.0),
+                                        egui::Align2::CENTER_CENTER,
+                                        diag_txt,
+                                        egui::FontId::proportional(10.5),
+                                        pal.amber_pause,
+                                    );
+                                }
+                            } else {
+                                ui.painter().text(
+                                    center,
+                                    egui::Align2::CENTER_CENTER,
+                                    if is_es {
+                                        "Vista previa en tiempo real"
+                                    } else {
+                                        "Real-time preview"
+                                    },
+                                    egui::FontId::proportional(12.5),
+                                    pal.on_surface_muted,
+                                );
+                            }
                         }
                     });
             })
