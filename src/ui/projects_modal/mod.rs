@@ -1,3 +1,7 @@
+use crate::compiler::universe::{
+    spawn_fetch_universe_templates, spawn_fetch_universe_thumb, spawn_prepare_universe_project,
+    universe_thumb_path, UniverseInitResult, UniverseTemplate,
+};
 use crate::models::{AccountKind, Folder, ProjectMeta, ProjectSort};
 use crate::storage::{now_unix, WorkspaceStore};
 use crate::ui::TypstStudioApp;
@@ -6,12 +10,14 @@ use egui::{
     Align, Color32, CornerRadius, CursorIcon, FontId, Id, Layout, Margin, Pos2, Rect, RichText,
     ScrollArea, Sense, Stroke, StrokeKind, Vec2,
 };
+use std::collections::HashSet;
+use std::sync::mpsc::Receiver;
 use studio_ui::{
     paint_icon, parse_hex_rgb, semibold,
     widgets::{
-        icon_btn, paint_badge, paint_divider, render_context_menu_popup, small_accent_btn,
-        small_accent_icon_btn, small_secondary_btn, small_secondary_icon_btn,
-        styled_singleline_input, styled_select, truncate_text_to_width, ui_search_input,
+        icon_btn, paint_badge, paint_divider, render_context_menu_popup, segmented_control,
+        small_accent_btn, small_accent_icon_btn, small_secondary_btn, small_secondary_icon_btn,
+        styled_select, styled_singleline_input, truncate_text_to_width, ui_search_input,
         ContextMenuItem, ContextMenuState,
     },
     Icon, StudioLang, ThemePalette, ToastKind,
@@ -27,6 +33,13 @@ enum ProjectCtxAction {
     Rename,
     Duplicate,
     Delete,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub(crate) enum TemplateSourceTab {
+    #[default]
+    Local,
+    Universe,
 }
 
 #[derive(Clone, Debug)]
@@ -49,8 +62,23 @@ pub(crate) struct ProjectsModalState {
     pub new_project_name: String,
     pub new_project_main_file: String,
     pub selected_template_id: Option<String>,
-    /// Modal secundario de inspección de una plantilla (vista previa ampliada + metadatos).
+    /// Modal secundario de inspección de una plantilla local (vista previa ampliada + metadatos).
     pub preview_template_id: Option<String>,
+
+    // Catálogo de plantillas de Typst Universe (@preview/...)
+    pub template_source: TemplateSourceTab,
+    pub universe_search: String,
+    pub universe_templates: Vec<UniverseTemplate>,
+    pub universe_loading: bool,
+    pub universe_loaded_once: bool,
+    pub universe_error: Option<String>,
+    pub universe_index_rx: Option<Receiver<Result<Vec<UniverseTemplate>, String>>>,
+    pub universe_thumb_rxs: Vec<Receiver<String>>,
+    pub universe_thumb_requested: HashSet<String>,
+    pub universe_init_rx: Option<Receiver<Result<UniverseInitResult, String>>>,
+    pub universe_creating: bool,
+    pub selected_universe_name: Option<String>,
+    pub preview_universe_name: Option<String>,
 
     // Creación rápida de usuario / team en el sidebar
     pub creating_account_kind: Option<AccountKind>,
@@ -81,6 +109,19 @@ impl Default for ProjectsModalState {
             new_project_main_file: "main.typ".to_string(),
             selected_template_id: None,
             preview_template_id: None,
+            template_source: TemplateSourceTab::Local,
+            universe_search: String::new(),
+            universe_templates: Vec::new(),
+            universe_loading: false,
+            universe_loaded_once: false,
+            universe_error: None,
+            universe_index_rx: None,
+            universe_thumb_rxs: Vec::new(),
+            universe_thumb_requested: HashSet::new(),
+            universe_init_rx: None,
+            universe_creating: false,
+            selected_universe_name: None,
+            preview_universe_name: None,
             creating_account_kind: None,
             new_account_name: String::new(),
             new_account_color: ACCOUNT_SWATCHES[0].to_string(),
@@ -101,11 +142,13 @@ impl ProjectsModalState {
         self.new_project_main_file = "main.typ".to_string();
         self.selected_template_id = template_id;
         self.preview_template_id = None;
+        self.preview_universe_name = None;
     }
 
     pub fn back_to_list(&mut self) {
         self.show_create_view = false;
         self.preview_template_id = None;
+        self.preview_universe_name = None;
     }
 }
 
@@ -136,7 +179,9 @@ impl TypstStudioApp {
 
         let screen = ctx.content_rect();
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            if self.projects_modal.preview_template_id.is_some() {
+            if self.projects_modal.preview_universe_name.is_some() {
+                self.projects_modal.preview_universe_name = None;
+            } else if self.projects_modal.preview_template_id.is_some() {
                 self.projects_modal.preview_template_id = None;
             } else if self.projects_modal.show_create_view {
                 self.projects_modal.back_to_list();
@@ -320,11 +365,179 @@ impl TypstStudioApp {
         if self.render_template_preview_modal(ctx, pal) {
             close_modal = true;
         }
+        if self.render_universe_template_preview_modal(ctx, pal) {
+            close_modal = true;
+        }
 
         if close_modal {
             self.projects_modal.preview_template_id = None;
+            self.projects_modal.preview_universe_name = None;
             self.projects_modal_open = false;
         }
+    }
+
+    /// Sondea en cada frame los hilos de Typst Universe (índice, miniaturas y creación de proyecto).
+    pub(crate) fn poll_universe_tasks(&mut self) {
+        if let Some(ref rx) = self.projects_modal.universe_index_rx
+            && let Ok(res) = rx.try_recv()
+        {
+            self.projects_modal.universe_index_rx = None;
+            self.projects_modal.universe_loading = false;
+            self.projects_modal.universe_loaded_once = true;
+            match res {
+                Ok(list) => {
+                    self.projects_modal.universe_error = None;
+                    if self.projects_modal.selected_universe_name.is_none()
+                        && let Some(first) = list.first()
+                    {
+                        self.projects_modal.selected_universe_name = Some(first.name.clone());
+                    }
+                    self.projects_modal.universe_templates = list;
+                }
+                Err(err) => {
+                    self.projects_modal.universe_error = Some(err);
+                }
+            }
+        }
+
+        let mut remaining = Vec::new();
+        for rx in std::mem::take(&mut self.projects_modal.universe_thumb_rxs) {
+            match rx.try_recv() {
+                Ok(key) => {
+                    self.thumb_cache.invalidate(&key);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    remaining.push(rx);
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
+        self.projects_modal.universe_thumb_rxs = remaining;
+
+        if let Some(ref rx) = self.projects_modal.universe_init_rx
+            && let Ok(res) = rx.try_recv()
+        {
+            self.projects_modal.universe_init_rx = None;
+            self.projects_modal.universe_creating = false;
+            let is_es = self.config.lang == StudioLang::Es;
+            match res {
+                Ok(init) => {
+                    let import_res = self.store.import_project_from_staged_dir(
+                        &self.active_account_id,
+                        &init.project_name,
+                        init.folder_id,
+                        &init.staged_dir,
+                        &init.entrypoint,
+                        init.thumb_path.as_deref(),
+                    );
+                    let _ = std::fs::remove_dir_all(&init.staged_dir);
+                    match import_res {
+                        Ok(proj) => {
+                            self.reload_workspace_data();
+                            self.open_project(&proj.id);
+                            self.projects_modal.back_to_list();
+                            self.projects_modal_open = false;
+                            self.toast.show(
+                                if is_es {
+                                    format!("Proyecto creado desde Universe: {}", proj.name)
+                                } else {
+                                    format!("Project created from Universe: {}", proj.name)
+                                },
+                                ToastKind::Success,
+                            );
+                        }
+                        Err(e) => self.toast.show(e.to_string(), ToastKind::Error),
+                    }
+                }
+                Err(err) => {
+                    self.toast.show(err, ToastKind::Error);
+                }
+            }
+        }
+    }
+
+    fn request_universe_index(&mut self, ctx: &egui::Context, force_refresh: bool) {
+        if self.projects_modal.universe_loading {
+            return;
+        }
+        self.projects_modal.universe_loading = true;
+        self.projects_modal.universe_error = None;
+        let rx = spawn_fetch_universe_templates(
+            self.store.root().to_path_buf(),
+            force_refresh,
+            ctx.clone(),
+        );
+        self.projects_modal.universe_index_rx = Some(rx);
+    }
+
+    fn ensure_universe_thumb_requested(
+        &mut self,
+        ctx: &egui::Context,
+        tpl: &UniverseTemplate,
+        small: bool,
+    ) {
+        if !tpl.has_thumbnail {
+            return;
+        }
+        let key = tpl.thumb_cache_key(small);
+        if self.projects_modal.universe_thumb_requested.contains(&key) {
+            return;
+        }
+        let dst = universe_thumb_path(self.store.root(), tpl, small);
+        if dst.is_file() {
+            self.projects_modal.universe_thumb_requested.insert(key);
+            return;
+        }
+        if self.projects_modal.universe_thumb_rxs.len() >= 6 {
+            return;
+        }
+        self.projects_modal.universe_thumb_requested.insert(key);
+        let rx = spawn_fetch_universe_thumb(
+            self.store.root().to_path_buf(),
+            tpl.clone(),
+            small,
+            ctx.clone(),
+        );
+        self.projects_modal.universe_thumb_rxs.push(rx);
+    }
+
+    fn start_create_from_universe_template(
+        &mut self,
+        ctx: &egui::Context,
+        tpl: &UniverseTemplate,
+    ) {
+        if self.projects_modal.universe_creating {
+            return;
+        }
+        let is_es = self.config.lang == StudioLang::Es;
+        let name = if self.projects_modal.new_project_name.trim().is_empty() {
+            next_available_project_name(
+                &self.account_index.projects,
+                self.projects_modal.current_folder_id.as_deref(),
+                &tpl.name,
+            )
+        } else {
+            self.projects_modal.new_project_name.trim().to_string()
+        };
+        let folder_opt = self.projects_modal.current_folder_id.clone();
+        self.projects_modal.universe_creating = true;
+        self.projects_modal.preview_universe_name = None;
+        let rx = spawn_prepare_universe_project(
+            self.store.root().to_path_buf(),
+            tpl.clone(),
+            name,
+            folder_opt,
+            ctx.clone(),
+        );
+        self.projects_modal.universe_init_rx = Some(rx);
+        self.toast.show(
+            if is_es {
+                format!("Descargando {} de Typst Universe...", tpl.spec_label())
+            } else {
+                format!("Downloading {} from Typst Universe...", tpl.spec_label())
+            },
+            ToastKind::Info,
+        );
     }
 
     // -------------------------------------------------------------------------
@@ -1364,208 +1577,432 @@ impl TypstStudioApp {
                     });
                 });
 
-                // Sección Plantillas + botones para subir/importar nuevas plantillas
+                // Sección Plantillas: pestañas Locales | Typst Universe + acciones derechas
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(if is_es {
-                            "Plantilla inicial"
-                        } else {
-                            "Starter template"
-                        })
-                        .font(semibold(13.0))
-                        .color(pal.on_surface),
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let src_opts = if is_es {
+                        [
+                            (TemplateSourceTab::Local, Some(Icon::Folder), "Locales"),
+                            (TemplateSourceTab::Universe, Some(Icon::Globe), "Typst Universe"),
+                        ]
+                    } else {
+                        [
+                            (TemplateSourceTab::Local, Some(Icon::Folder), "Local"),
+                            (TemplateSourceTab::Universe, Some(Icon::Globe), "Typst Universe"),
+                        ]
+                    };
+                    let prev_src = self.projects_modal.template_source;
+                    let _ = segmented_control(
+                        ui,
+                        pal,
+                        &src_opts,
+                        &mut self.projects_modal.template_source,
+                        236.0,
+                        28.0,
                     );
+                    if self.projects_modal.template_source == TemplateSourceTab::Universe
+                        && (prev_src != TemplateSourceTab::Universe
+                            || (!self.projects_modal.universe_loaded_once
+                                && !self.projects_modal.universe_loading))
+                    {
+                        self.request_universe_index(ctx, false);
+                    }
+
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
-                        if small_secondary_icon_btn(
-                            ui,
-                            pal,
-                            Icon::FolderUp,
-                            if is_es {
-                                "Subir carpeta"
-                            } else {
-                                "Upload folder"
-                            },
-                            116.0,
-                            28.0,
-                        )
-                            && let Some(dir) = rfd::FileDialog::new()
-                                .set_title(if is_es {
-                                    "Seleccionar carpeta de plantilla Typst"
-                                } else {
-                                    "Select Typst template folder"
-                                })
-                                .pick_folder()
-                            {
-                                let tpl_name = dir
-                                    .file_name()
-                                    .and_then(|n| n.to_str())
-                                    .unwrap_or("Plantilla")
-                                    .to_string();
-                                match self.store.import_template_from_dir(
-                                    &tpl_name,
-                                    "Plantilla importada desde carpeta",
-                                    "Personalizada",
-                                    &dir,
-                                    None,
-                                ) {
-                                    Ok(tpl) => {
-                                        self.projects_modal.selected_template_id =
-                                            Some(tpl.id.clone());
-                                        self.reload_workspace_data();
-                                        self.queue_missing_template_thumbs();
-                                        self.toast.show(
-                                            format!("Plantilla agregada: {}", tpl.name),
-                                            ToastKind::Success,
-                                        );
+                        match self.projects_modal.template_source {
+                            TemplateSourceTab::Local => {
+                                if small_secondary_icon_btn(
+                                    ui,
+                                    pal,
+                                    Icon::FolderUp,
+                                    if is_es {
+                                        "Subir carpeta"
+                                    } else {
+                                        "Upload folder"
+                                    },
+                                    116.0,
+                                    28.0,
+                                )
+                                    && let Some(dir) = rfd::FileDialog::new()
+                                        .set_title(if is_es {
+                                            "Seleccionar carpeta de plantilla Typst"
+                                        } else {
+                                            "Select Typst template folder"
+                                        })
+                                        .pick_folder()
+                                {
+                                    let tpl_name = dir
+                                        .file_name()
+                                        .and_then(|n| n.to_str())
+                                        .unwrap_or("Plantilla")
+                                        .to_string();
+                                    match self.store.import_template_from_dir(
+                                        &tpl_name,
+                                        "Plantilla importada desde carpeta",
+                                        "Personalizada",
+                                        &dir,
+                                        None,
+                                    ) {
+                                        Ok(tpl) => {
+                                            self.projects_modal.selected_template_id =
+                                                Some(tpl.id.clone());
+                                            self.reload_workspace_data();
+                                            self.queue_missing_template_thumbs();
+                                            self.toast.show(
+                                                format!("Plantilla agregada: {}", tpl.name),
+                                                ToastKind::Success,
+                                            );
+                                        }
+                                        Err(e) => self.toast.show(e.to_string(), ToastKind::Error),
                                     }
-                                    Err(e) => self.toast.show(e.to_string(), ToastKind::Error),
                                 }
-                            }
 
-                        if small_secondary_icon_btn(
-                            ui,
-                            pal,
-                            Icon::Upload,
-                            if is_es { "Subir .typ" } else { "Upload .typ" },
-                            100.0,
-                            28.0,
-                        )
-                            && let Some(file) = rfd::FileDialog::new()
-                                .set_title(if is_es {
-                                    "Seleccionar archivo .typ como plantilla"
-                                } else {
-                                    "Select .typ template file"
-                                })
-                                .add_filter("Typst", &["typ"])
-                                .pick_file()
-                            {
-                                let tpl_name = file
-                                    .file_stem()
-                                    .and_then(|n| n.to_str())
-                                    .unwrap_or("Plantilla")
-                                    .to_string();
-                                match self.store.import_template_from_file(
-                                    &tpl_name,
-                                    "Plantilla importada desde archivo .typ",
-                                    "Personalizada",
-                                    &file,
-                                ) {
-                                    Ok(tpl) => {
-                                        self.projects_modal.selected_template_id =
-                                            Some(tpl.id.clone());
-                                        self.reload_workspace_data();
-                                        self.queue_missing_template_thumbs();
-                                        self.toast.show(
-                                            format!("Plantilla agregada: {}", tpl.name),
-                                            ToastKind::Success,
-                                        );
+                                if small_secondary_icon_btn(
+                                    ui,
+                                    pal,
+                                    Icon::Upload,
+                                    if is_es { "Subir .typ" } else { "Upload .typ" },
+                                    100.0,
+                                    28.0,
+                                )
+                                    && let Some(file) = rfd::FileDialog::new()
+                                        .set_title(if is_es {
+                                            "Seleccionar archivo .typ como plantilla"
+                                        } else {
+                                            "Select .typ template file"
+                                        })
+                                        .add_filter("Typst", &["typ"])
+                                        .pick_file()
+                                {
+                                    let tpl_name = file
+                                        .file_stem()
+                                        .and_then(|n| n.to_str())
+                                        .unwrap_or("Plantilla")
+                                        .to_string();
+                                    match self.store.import_template_from_file(
+                                        &tpl_name,
+                                        "Plantilla importada desde archivo .typ",
+                                        "Personalizada",
+                                        &file,
+                                    ) {
+                                        Ok(tpl) => {
+                                            self.projects_modal.selected_template_id =
+                                                Some(tpl.id.clone());
+                                            self.reload_workspace_data();
+                                            self.queue_missing_template_thumbs();
+                                            self.toast.show(
+                                                format!("Plantilla agregada: {}", tpl.name),
+                                                ToastKind::Success,
+                                            );
+                                        }
+                                        Err(e) => self.toast.show(e.to_string(), ToastKind::Error),
                                     }
-                                    Err(e) => self.toast.show(e.to_string(), ToastKind::Error),
                                 }
                             }
+                            TemplateSourceTab::Universe => {
+                                if icon_btn(
+                                    ui,
+                                    pal,
+                                    Icon::RefreshCw,
+                                    if is_es {
+                                        "Actualizar catálogo de Typst Universe"
+                                    } else {
+                                        "Refresh Typst Universe catalog"
+                                    },
+                                    self.projects_modal.universe_loading,
+                                )
+                                .clicked()
+                                {
+                                    self.request_universe_index(ctx, true);
+                                }
+                                let search_w = (ui.available_width() - 8.0).clamp(130.0, 240.0);
+                                ui_search_input(
+                                    ui,
+                                    pal,
+                                    &mut self.projects_modal.universe_search,
+                                    if is_es {
+                                        "Buscar en Universe..."
+                                    } else {
+                                        "Search Universe..."
+                                    },
+                                    search_w,
+                                );
+                            }
+                        }
                     });
                 });
 
-                // Galería de plantillas (exclusivo de plantillas, con pie anclado abajo)
+                // Galería de plantillas (Locales o Typst Universe, con pie anclado abajo)
                 let footer_reserve = 52.0;
                 let gallery_h = (ui.available_height() - footer_reserve).max(120.0);
                 let mut delete_tpl_id: Option<String> = None;
                 let templates_snapshot = self.templates.clone();
 
-                // Asegurar que haya una plantilla seleccionada si existe alguna
+                // Asegurar que haya una plantilla local seleccionada si existe alguna
                 if self.projects_modal.selected_template_id.is_none()
                     && let Some(first) = templates_snapshot.first()
                 {
                     self.projects_modal.selected_template_id = Some(first.id.clone());
                 }
 
-                ui.allocate_ui_with_layout(
-                    Vec2::new(ui.available_width(), gallery_h),
-                    Layout::top_down(Align::Min),
-                    |ui| {
-                        ScrollArea::vertical()
-                            .id_salt("projects_modal_templates_scroll")
-                            .auto_shrink([false, false])
-                            .max_height(gallery_h)
-                            .show(ui, |ui| {
-                                let inner_w = (ui.available_width() - 4.0).max(180.0);
-                                let gap = 10.0;
-                                let cols = if inner_w >= 540.0 { 3 } else { 2 };
-                                let card_w = ((inner_w - gap * (cols as f32 - 1.0)) / cols as f32)
-                                    .floor()
-                                    .max(160.0);
+                match self.projects_modal.template_source {
+                    TemplateSourceTab::Local => {
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(ui.available_width(), gallery_h),
+                            Layout::top_down(Align::Min),
+                            |ui| {
+                                ScrollArea::vertical()
+                                    .id_salt("projects_modal_templates_scroll")
+                                    .auto_shrink([false, false])
+                                    .max_height(gallery_h)
+                                    .show(ui, |ui| {
+                                        let inner_w = (ui.available_width() - 4.0).max(180.0);
+                                        let gap = 10.0;
+                                        let cols = if inner_w >= 540.0 { 3 } else { 2 };
+                                        let card_w = ((inner_w - gap * (cols as f32 - 1.0))
+                                            / cols as f32)
+                                            .floor()
+                                            .max(160.0);
 
-                                if templates_snapshot.is_empty() {
-                                    ui.add_space(32.0);
-                                    ui.vertical_centered(|ui| {
-                                        ui.label(
-                                            RichText::new(if is_es {
-                                                "Aún no hay plantillas disponibles"
-                                            } else {
-                                                "No templates available yet"
-                                            })
-                                            .font(semibold(13.0))
-                                            .color(pal.on_surface),
-                                        );
-                                        ui.add_space(4.0);
-                                        ui.label(
-                                            RichText::new(if is_es {
-                                                "Sube un archivo .typ o una carpeta para agregar tu primera plantilla."
-                                            } else {
-                                                "Upload a .typ file or folder to add your first template."
-                                            })
-                                            .size(11.5)
-                                            .color(pal.on_surface_muted),
-                                        );
-                                    });
-                                    return;
-                                }
+                                        if templates_snapshot.is_empty() {
+                                            ui.add_space(32.0);
+                                            ui.vertical_centered(|ui| {
+                                                ui.label(
+                                                    RichText::new(if is_es {
+                                                        "Aún no hay plantillas disponibles"
+                                                    } else {
+                                                        "No templates available yet"
+                                                    })
+                                                    .font(semibold(13.0))
+                                                    .color(pal.on_surface),
+                                                );
+                                                ui.add_space(4.0);
+                                                ui.label(
+                                                    RichText::new(if is_es {
+                                                        "Sube un archivo .typ o una carpeta para agregar tu primera plantilla."
+                                                    } else {
+                                                        "Upload a .typ file or folder to add your first template."
+                                                    })
+                                                    .size(11.5)
+                                                    .color(pal.on_surface_muted),
+                                                );
+                                            });
+                                            return;
+                                        }
 
-                                for row in templates_snapshot.chunks(cols) {
-                                    ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = gap;
-                                        for tpl in row {
-                                            let selected = self
-                                                .projects_modal
-                                                .selected_template_id
-                                                .as_deref()
-                                                == Some(tpl.id.as_str());
-                                            let thumb_path = self.store.template_thumb_path(&tpl.id);
-                                            let thumb_key = format!("tpl_{}", tpl.id);
-                                            let thumb_info = self
-                                                .thumb_cache
-                                                .get_or_load(ctx, &thumb_key, &thumb_path)
-                                                .map(|t| (t.id(), t.resolution_vec2()));
-                                            let (clicked, del) = render_template_option_card(
-                                                ui,
-                                                pal,
-                                                &tpl.name,
-                                                &tpl.description,
-                                                &tpl.category,
-                                                thumb_info,
-                                                selected,
-                                                !tpl.is_builtin,
-                                                card_w,
-                                                is_es,
-                                            );
-                                            if clicked {
-                                                self.projects_modal.selected_template_id =
-                                                    Some(tpl.id.clone());
-                                                self.projects_modal.preview_template_id =
-                                                    Some(tpl.id.clone());
-                                            }
-                                            if del {
-                                                delete_tpl_id = Some(tpl.id.clone());
-                                            }
+                                        for row in templates_snapshot.chunks(cols) {
+                                            ui.horizontal(|ui| {
+                                                ui.spacing_mut().item_spacing.x = gap;
+                                                for tpl in row {
+                                                    let selected = self
+                                                        .projects_modal
+                                                        .selected_template_id
+                                                        .as_deref()
+                                                        == Some(tpl.id.as_str());
+                                                    let thumb_path =
+                                                        self.store.template_thumb_path(&tpl.id);
+                                                    let thumb_key = format!("tpl_{}", tpl.id);
+                                                    let thumb_info = self
+                                                        .thumb_cache
+                                                        .get_or_load(ctx, &thumb_key, &thumb_path)
+                                                        .map(|t| (t.id(), t.resolution_vec2()));
+                                                    let (clicked, del) =
+                                                        render_template_option_card(
+                                                            ui,
+                                                            pal,
+                                                            &tpl.name,
+                                                            &tpl.description,
+                                                            &tpl.category,
+                                                            thumb_info,
+                                                            selected,
+                                                            !tpl.is_builtin,
+                                                            card_w,
+                                                            is_es,
+                                                        );
+                                                    if clicked {
+                                                        self.projects_modal.selected_template_id =
+                                                            Some(tpl.id.clone());
+                                                        self.projects_modal.preview_template_id =
+                                                            Some(tpl.id.clone());
+                                                    }
+                                                    if del {
+                                                        delete_tpl_id = Some(tpl.id.clone());
+                                                    }
+                                                }
+                                            });
+                                            ui.add_space(gap);
                                         }
                                     });
-                                    ui.add_space(gap);
+                            },
+                        );
+                    }
+                    TemplateSourceTab::Universe => {
+                        let q = self.projects_modal.universe_search.trim().to_lowercase();
+                        let filtered: Vec<UniverseTemplate> = self
+                            .projects_modal
+                            .universe_templates
+                            .iter()
+                            .filter(|t| {
+                                if q.is_empty() {
+                                    return true;
                                 }
-                            });
-                    },
-                );
+                                t.name.to_lowercase().contains(&q)
+                                    || t.description.to_lowercase().contains(&q)
+                                    || t.categories.iter().any(|c| c.to_lowercase().contains(&q))
+                            })
+                            .take(60)
+                            .cloned()
+                            .collect();
+
+                        let mut to_request_thumbs: Vec<UniverseTemplate> = Vec::new();
+                        let mut clicked_uni: Option<String> = None;
+                        let mut retry_universe = false;
+
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(ui.available_width(), gallery_h),
+                            Layout::top_down(Align::Min),
+                            |ui| {
+                                ScrollArea::vertical()
+                                    .id_salt("projects_modal_universe_scroll")
+                                    .auto_shrink([false, false])
+                                    .max_height(gallery_h)
+                                    .show(ui, |ui| {
+                                        let inner_w = (ui.available_width() - 4.0).max(180.0);
+                                        let gap = 10.0;
+                                        let cols = if inner_w >= 540.0 { 3 } else { 2 };
+                                        let card_w = ((inner_w - gap * (cols as f32 - 1.0))
+                                            / cols as f32)
+                                            .floor()
+                                            .max(160.0);
+
+                                        if self.projects_modal.universe_loading
+                                            && self.projects_modal.universe_templates.is_empty()
+                                        {
+                                            ui.add_space(40.0);
+                                            ui.vertical_centered(|ui| {
+                                                ui.label(
+                                                    RichText::new(if is_es {
+                                                        "Conectando con Typst Universe..."
+                                                    } else {
+                                                        "Connecting to Typst Universe..."
+                                                    })
+                                                    .font(semibold(13.0))
+                                                    .color(pal.on_surface),
+                                                );
+                                                ui.add_space(4.0);
+                                                ui.label(
+                                                    RichText::new(if is_es {
+                                                        "Descargando el índice oficial de plantillas (@preview)."
+                                                    } else {
+                                                        "Downloading official template index (@preview)."
+                                                    })
+                                                    .size(11.5)
+                                                    .color(pal.on_surface_muted),
+                                                );
+                                            });
+                                            return;
+                                        }
+
+                                        if let Some(ref err) = self.projects_modal.universe_error
+                                            && self.projects_modal.universe_templates.is_empty()
+                                        {
+                                            ui.add_space(32.0);
+                                            ui.vertical_centered(|ui| {
+                                                ui.label(
+                                                    RichText::new(err)
+                                                        .size(12.0)
+                                                        .color(pal.red_disconnect),
+                                                );
+                                                ui.add_space(8.0);
+                                                if small_secondary_btn(
+                                                    ui,
+                                                    pal,
+                                                    if is_es { "Reintentar" } else { "Retry" },
+                                                    96.0,
+                                                    28.0,
+                                                ) {
+                                                    retry_universe = true;
+                                                }
+                                            });
+                                            return;
+                                        }
+
+                                        if filtered.is_empty() {
+                                            ui.add_space(36.0);
+                                            ui.vertical_centered(|ui| {
+                                                ui.label(
+                                                    RichText::new(if is_es {
+                                                        "No se encontraron plantillas con ese filtro"
+                                                    } else {
+                                                        "No templates matched that filter"
+                                                    })
+                                                    .font(semibold(12.5))
+                                                    .color(pal.on_surface_muted),
+                                                );
+                                            });
+                                            return;
+                                        }
+
+                                        for row in filtered.chunks(cols) {
+                                            ui.horizontal(|ui| {
+                                                ui.spacing_mut().item_spacing.x = gap;
+                                                for tpl in row {
+                                                    let selected = self
+                                                        .projects_modal
+                                                        .selected_universe_name
+                                                        .as_deref()
+                                                        == Some(tpl.name.as_str());
+                                                    let thumb_path = universe_thumb_path(
+                                                        self.store.root(),
+                                                        tpl,
+                                                        true,
+                                                    );
+                                                    let thumb_key = tpl.thumb_cache_key(true);
+                                                    let thumb_info = self
+                                                        .thumb_cache
+                                                        .get_or_load(ctx, &thumb_key, &thumb_path)
+                                                        .map(|t| (t.id(), t.resolution_vec2()));
+                                                    if thumb_info.is_none() && tpl.has_thumbnail {
+                                                        to_request_thumbs.push(tpl.clone());
+                                                    }
+                                                    let (clicked, _) =
+                                                        render_template_option_card(
+                                                            ui,
+                                                            pal,
+                                                            &tpl.name,
+                                                            &tpl.description,
+                                                            tpl.primary_category(),
+                                                            thumb_info,
+                                                            selected,
+                                                            false,
+                                                            card_w,
+                                                            is_es,
+                                                        );
+                                                    if clicked {
+                                                        clicked_uni = Some(tpl.name.clone());
+                                                    }
+                                                }
+                                            });
+                                            ui.add_space(gap);
+                                        }
+                                    });
+                            },
+                        );
+
+                        if retry_universe {
+                            self.request_universe_index(ctx, true);
+                        }
+                        for tpl in to_request_thumbs {
+                            self.ensure_universe_thumb_requested(ctx, &tpl, true);
+                        }
+                        if let Some(name) = clicked_uni {
+                            self.projects_modal.selected_universe_name = Some(name.clone());
+                            self.projects_modal.preview_universe_name = Some(name);
+                        }
+                    }
+                }
 
                 if let Some(tid) = delete_tpl_id {
                     match self.store.delete_template(&tid) {
@@ -1608,54 +2045,89 @@ impl TypstStudioApp {
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
-                        if small_accent_icon_btn(
-                            ui,
-                            pal,
-                            Icon::Plus,
+                        let create_lbl = if self.projects_modal.universe_creating {
                             if is_es {
-                                "Crear proyecto"
+                                "Descargando..."
                             } else {
-                                "Create project"
-                            },
-                            128.0,
-                            30.0,
-                        ) {
-                            let name = if self.projects_modal.new_project_name.trim().is_empty() {
-                                if is_es {
-                                    "Nuevo documento".to_string()
-                                } else {
-                                    "Untitled document".to_string()
-                                }
-                            } else {
-                                self.projects_modal.new_project_name.trim().to_string()
-                            };
-                            let main_f = self.projects_modal.new_project_main_file.trim();
-                            let main_opt = if main_f.is_empty() {
-                                None
-                            } else {
-                                Some(main_f)
-                            };
-                            let tpl_opt = self.projects_modal.selected_template_id.as_deref();
-                            let folder_opt = self.projects_modal.current_folder_id.clone();
+                                "Downloading..."
+                            }
+                        } else if is_es {
+                            "Crear proyecto"
+                        } else {
+                            "Create project"
+                        };
+                        if small_accent_icon_btn(ui, pal, Icon::Plus, create_lbl, 134.0, 30.0)
+                            && !self.projects_modal.universe_creating
+                        {
+                            match self.projects_modal.template_source {
+                                TemplateSourceTab::Local => {
+                                    let name =
+                                        if self.projects_modal.new_project_name.trim().is_empty() {
+                                            if is_es {
+                                                "Nuevo documento".to_string()
+                                            } else {
+                                                "Untitled document".to_string()
+                                            }
+                                        } else {
+                                            self.projects_modal.new_project_name.trim().to_string()
+                                        };
+                                    let main_f = self.projects_modal.new_project_main_file.trim();
+                                    let main_opt = if main_f.is_empty() {
+                                        None
+                                    } else {
+                                        Some(main_f)
+                                    };
+                                    let tpl_opt =
+                                        self.projects_modal.selected_template_id.as_deref();
+                                    let folder_opt = self.projects_modal.current_folder_id.clone();
 
-                            match self.store.create_project(
-                                &self.active_account_id,
-                                &name,
-                                folder_opt,
-                                main_opt,
-                                tpl_opt,
-                            ) {
-                                Ok(proj) => {
-                                    self.reload_workspace_data();
-                                    self.open_project(&proj.id);
-                                    self.projects_modal.back_to_list();
-                                    self.toast.show(
-                                        format!("Proyecto creado: {}", proj.name),
-                                        ToastKind::Success,
-                                    );
-                                    close_modal = true;
+                                    match self.store.create_project(
+                                        &self.active_account_id,
+                                        &name,
+                                        folder_opt,
+                                        main_opt,
+                                        tpl_opt,
+                                    ) {
+                                        Ok(proj) => {
+                                            self.reload_workspace_data();
+                                            self.open_project(&proj.id);
+                                            self.projects_modal.back_to_list();
+                                            self.toast.show(
+                                                format!("Proyecto creado: {}", proj.name),
+                                                ToastKind::Success,
+                                            );
+                                            close_modal = true;
+                                        }
+                                        Err(e) => {
+                                            self.toast.show(e.to_string(), ToastKind::Error)
+                                        }
+                                    }
                                 }
-                                Err(e) => self.toast.show(e.to_string(), ToastKind::Error),
+                                TemplateSourceTab::Universe => {
+                                    if let Some(tpl) = self
+                                        .projects_modal
+                                        .selected_universe_name
+                                        .as_deref()
+                                        .and_then(|n| {
+                                            self.projects_modal
+                                                .universe_templates
+                                                .iter()
+                                                .find(|t| t.name == n)
+                                        })
+                                        .cloned()
+                                    {
+                                        self.start_create_from_universe_template(ctx, &tpl);
+                                    } else {
+                                        self.toast.show(
+                                            if is_es {
+                                                "Selecciona una plantilla de Typst Universe"
+                                            } else {
+                                                "Select a Typst Universe template"
+                                            },
+                                            ToastKind::Info,
+                                        );
+                                    }
+                                }
                             }
                         }
 
@@ -1961,6 +2433,312 @@ impl TypstStudioApp {
 
         if close_preview {
             self.projects_modal.preview_template_id = None;
+        }
+        false
+    }
+
+    fn render_universe_template_preview_modal(
+        &mut self,
+        ctx: &egui::Context,
+        pal: &ThemePalette,
+    ) -> bool {
+        let Some(uni_name) = self.projects_modal.preview_universe_name.clone() else {
+            return false;
+        };
+        let Some(tpl) = self
+            .projects_modal
+            .universe_templates
+            .iter()
+            .find(|t| t.name == uni_name)
+            .cloned()
+        else {
+            self.projects_modal.preview_universe_name = None;
+            return false;
+        };
+
+        // Solicitar versión grande de la miniatura si aún no está en caché
+        if tpl.has_thumbnail {
+            self.ensure_universe_thumb_requested(ctx, &tpl, false);
+        }
+
+        let is_es = self.config.lang == StudioLang::Es;
+        let screen = ctx.content_rect();
+        let mut close_preview = false;
+        let mut create_from_uni = false;
+
+        egui::Area::new(Id::unique("typst_uni_preview_backdrop"))
+            .order(egui::Order::Tooltip)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+                ui.painter()
+                    .rect_filled(r, CornerRadius::ZERO, Color32::from_black_alpha(135));
+                if resp.clicked() {
+                    close_preview = true;
+                }
+            });
+
+        let modal_w = (screen.width() - 96.0).clamp(520.0, 760.0);
+        let modal_h = (screen.height() - 96.0).clamp(400.0, 580.0);
+        let modal_pos = Pos2::new(
+            (screen.center().x - modal_w * 0.5).round(),
+            (screen.center().y - modal_h * 0.5).round(),
+        );
+
+        let large_path = universe_thumb_path(self.store.root(), &tpl, false);
+        let large_key = tpl.thumb_cache_key(false);
+        let thumb_info = self
+            .thumb_cache
+            .get_or_load(ctx, &large_key, &large_path)
+            .map(|t| (t.id(), t.resolution_vec2()))
+            .or_else(|| {
+                let small_path = universe_thumb_path(self.store.root(), &tpl, true);
+                let small_key = tpl.thumb_cache_key(true);
+                self.thumb_cache
+                    .get_or_load(ctx, &small_key, &small_path)
+                    .map(|t| (t.id(), t.resolution_vec2()))
+            });
+
+        egui::Area::new(Id::unique("typst_uni_preview_card"))
+            .order(egui::Order::Tooltip)
+            .fixed_pos(modal_pos)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(pal.surface_card)
+                    .stroke(Stroke::new(1.0, pal.accent_border))
+                    .corner_radius(CornerRadius::same(12))
+                    .inner_margin(Margin::same(16))
+                    .shadow(egui::Shadow {
+                        offset: [0, 14],
+                        blur: 36,
+                        spread: 0,
+                        color: Color32::from_black_alpha(if pal.is_dark { 170 } else { 65 }),
+                    })
+                    .show(ui, |ui| {
+                        let iw = modal_w - 32.0;
+                        let ih = modal_h - 32.0;
+                        ui.set_min_size(Vec2::new(iw, ih));
+                        ui.set_max_size(Vec2::new(iw, ih));
+                        ui.spacing_mut().item_spacing.y = 10.0;
+
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(&tpl.name)
+                                    .font(semibold(15.0))
+                                    .color(pal.on_surface),
+                            );
+                            paint_badge(
+                                ui,
+                                &format!("v{}", tpl.version),
+                                pal.accent_on_soft,
+                                pal.accent_soft,
+                                pal.accent_border,
+                            );
+                            paint_badge(
+                                ui,
+                                tpl.primary_category(),
+                                pal.on_surface_muted,
+                                pal.surface_elevated,
+                                pal.outline,
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if icon_btn(
+                                    ui,
+                                    pal,
+                                    Icon::X,
+                                    if is_es { "Cerrar" } else { "Close" },
+                                    false,
+                                )
+                                .clicked()
+                                {
+                                    close_preview = true;
+                                }
+                            });
+                        });
+
+                        paint_divider(ui, pal);
+
+                        let footer_h = 46.0;
+                        let body_h = (ui.available_height() - footer_h).max(180.0);
+                        let preview_w = (iw * 0.56).floor().max(220.0);
+                        let info_w = (iw - preview_w - 14.0).max(160.0);
+
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(iw, body_h),
+                            Layout::left_to_right(Align::Min),
+                            |ui| {
+                                ui.spacing_mut().item_spacing.x = 14.0;
+
+                                let (pr, _) = ui.allocate_exact_size(
+                                    Vec2::new(preview_w, body_h),
+                                    Sense::hover(),
+                                );
+                                ui.painter().rect(
+                                    pr,
+                                    CornerRadius::same(10),
+                                    pal.surface,
+                                    Stroke::new(1.0, pal.outline),
+                                    StrokeKind::Inside,
+                                );
+                                if let Some((tex, sz)) = thumb_info {
+                                    paint_contained_page_thumb(
+                                        ui.painter(),
+                                        pr.shrink(12.0),
+                                        tex,
+                                        sz,
+                                        pal,
+                                    );
+                                } else {
+                                    ui.painter().text(
+                                        pr.center(),
+                                        egui::Align2::CENTER_CENTER,
+                                        if tpl.has_thumbnail {
+                                            if is_es {
+                                                "Cargando vista previa..."
+                                            } else {
+                                                "Loading preview..."
+                                            }
+                                        } else if is_es {
+                                            "Sin miniatura"
+                                        } else {
+                                            "No thumbnail"
+                                        },
+                                        FontId::proportional(12.0),
+                                        pal.on_surface_muted,
+                                    );
+                                }
+
+                                ui.allocate_ui_with_layout(
+                                    Vec2::new(info_w, body_h),
+                                    Layout::top_down(Align::Min),
+                                    |ui| {
+                                        ui.spacing_mut().item_spacing.y = 7.0;
+                                        ui.label(
+                                            RichText::new("Typst Universe")
+                                                .font(semibold(11.5))
+                                                .color(pal.accent),
+                                        );
+                                        ui.label(
+                                            RichText::new(tpl.spec_label())
+                                                .font(FontId::monospace(11.5))
+                                                .color(pal.on_surface),
+                                        );
+
+                                        ui.add_space(4.0);
+                                        ui.label(
+                                            RichText::new(if is_es {
+                                                "Descripción"
+                                            } else {
+                                                "Description"
+                                            })
+                                            .font(semibold(12.0))
+                                            .color(pal.on_surface),
+                                        );
+                                        ui.label(
+                                            RichText::new(if tpl.description.trim().is_empty() {
+                                                if is_es {
+                                                    "Sin descripción."
+                                                } else {
+                                                    "No description."
+                                                }
+                                            } else {
+                                                tpl.description.as_str()
+                                            })
+                                            .size(12.0)
+                                            .color(pal.on_surface_muted),
+                                        );
+
+                                        if !tpl.authors.is_empty() {
+                                            ui.add_space(4.0);
+                                            ui.label(
+                                                RichText::new(if is_es {
+                                                    "Autores"
+                                                } else {
+                                                    "Authors"
+                                                })
+                                                .font(semibold(12.0))
+                                                .color(pal.on_surface),
+                                            );
+                                            let authors_clean: Vec<String> = tpl
+                                                .authors
+                                                .iter()
+                                                .map(|a| {
+                                                    a.split('<')
+                                                        .next()
+                                                        .unwrap_or(a)
+                                                        .trim()
+                                                        .to_string()
+                                                })
+                                                .collect();
+                                            ui.label(
+                                                RichText::new(authors_clean.join(", "))
+                                                    .size(11.5)
+                                                    .color(pal.on_surface_muted),
+                                            );
+                                        }
+
+                                        if let Some(ref lic) = tpl.license {
+                                            ui.add_space(4.0);
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "{}: {lic}",
+                                                    if is_es { "Licencia" } else { "License" }
+                                                ))
+                                                .size(11.0)
+                                                .color(pal.on_surface_muted),
+                                            );
+                                        }
+                                    },
+                                );
+                            },
+                        );
+
+                        paint_divider(ui, pal);
+
+                        ui.horizontal(|ui| {
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                if small_accent_icon_btn(
+                                    ui,
+                                    pal,
+                                    Icon::Download,
+                                    if self.projects_modal.universe_creating {
+                                        if is_es {
+                                            "Descargando..."
+                                        } else {
+                                            "Downloading..."
+                                        }
+                                    } else if is_es {
+                                        "Usar esta plantilla"
+                                    } else {
+                                        "Use this template"
+                                    },
+                                    154.0,
+                                    30.0,
+                                ) && !self.projects_modal.universe_creating
+                                {
+                                    create_from_uni = true;
+                                }
+                                if small_secondary_btn(
+                                    ui,
+                                    pal,
+                                    if is_es { "Cerrar" } else { "Close" },
+                                    84.0,
+                                    30.0,
+                                ) {
+                                    close_preview = true;
+                                }
+                            });
+                        });
+                    });
+            });
+
+        if create_from_uni {
+            self.start_create_from_universe_template(ctx, &tpl);
+            return false;
+        }
+        if close_preview {
+            self.projects_modal.preview_universe_name = None;
         }
         false
     }

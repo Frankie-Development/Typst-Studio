@@ -1,5 +1,6 @@
 pub mod image_fx;
 pub mod python_runner;
+pub mod universe;
 pub mod world;
 
 use crate::models::ImageFxRule;
@@ -555,6 +556,9 @@ mod tests {
             library: typst::utils::LazyHash::new(<typst::Library as typst::LibraryExt>::default()),
             fonts,
             image_fx_cache: image_fx::ImageFxCache::default(),
+            packages: typst_kit::packages::SystemPackages::new(
+                typst_kit::downloader::SystemDownloader::new(universe::user_agent()),
+            ),
         })
     }
 

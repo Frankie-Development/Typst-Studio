@@ -933,6 +933,81 @@ impl WorkspaceStore {
         Ok(meta)
     }
 
+    pub fn import_project_from_staged_dir(
+        &self,
+        account_id: &str,
+        name: &str,
+        folder_id: Option<String>,
+        src_dir: &Path,
+        entrypoint: &str,
+        thumb_path: Option<&Path>,
+    ) -> Result<ProjectMeta> {
+        if !src_dir.is_dir() {
+            bail!("La carpeta de plantilla descargada no existe.");
+        }
+        let clean = name.trim();
+        let proj_name = if clean.is_empty() {
+            "Proyecto Universe".to_string()
+        } else {
+            clean.to_string()
+        };
+
+        let mut index = self.load_account_index(account_id);
+        if let Some(ref fid) = folder_id
+            && !index.folders.iter().any(|f| &f.id == fid)
+        {
+            bail!("La carpeta destino no existe.");
+        }
+
+        let project_id = generate_id("prj");
+        let files_dir = self.project_files_dir(account_id, &project_id);
+        copy_dir_recursive(src_dir, &files_dir)?;
+
+        if let Some(tp) = thumb_path
+            && tp.is_file()
+        {
+            let _ = std::fs::copy(tp, self.project_thumb_path(account_id, &project_id));
+        }
+
+        let main_file = if !entrypoint.trim().is_empty() {
+            normalize_rel_path(entrypoint).unwrap_or_else(|_| "main.typ".to_string())
+        } else {
+            detect_main_typ(&files_dir).unwrap_or_else(|| "main.typ".to_string())
+        };
+        if !files_dir.join(&main_file).is_file() {
+            let detected = detect_main_typ(&files_dir).unwrap_or(main_file);
+            let now = now_unix();
+            let meta = ProjectMeta {
+                id: project_id,
+                name: proj_name,
+                folder_id,
+                main_file: detected,
+                template_id: None,
+                image_fx: BTreeMap::new(),
+                created_unix: now,
+                updated_unix: now,
+            };
+            index.projects.insert(0, meta.clone());
+            self.save_account_index(account_id, &index)?;
+            return Ok(meta);
+        }
+
+        let now = now_unix();
+        let meta = ProjectMeta {
+            id: project_id,
+            name: proj_name,
+            folder_id,
+            main_file,
+            template_id: None,
+            image_fx: BTreeMap::new(),
+            created_unix: now,
+            updated_unix: now,
+        };
+        index.projects.insert(0, meta.clone());
+        self.save_account_index(account_id, &index)?;
+        Ok(meta)
+    }
+
     pub fn rename_project_entry(
         &self,
         account_id: &str,

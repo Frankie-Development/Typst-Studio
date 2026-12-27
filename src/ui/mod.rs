@@ -890,6 +890,7 @@ impl eframe::App for TypstStudioApp {
         let ctx = ui.ctx().clone();
         self.poll_compiler(&ctx);
         self.poll_python_runner();
+        self.poll_universe_tasks();
         self.poll_webview_events(&ctx);
         self.handle_global_shortcuts(&ctx);
 

@@ -1,4 +1,5 @@
 use super::image_fx::ImageFxCache;
+use super::universe::user_agent;
 use crate::models::ImageFxRule;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -10,16 +11,19 @@ use typst::text::{Font, FontBook};
 use typst::utils::LazyHash;
 use typst::{Library, LibraryExt, World};
 use typst_kit::datetime::Time;
+use typst_kit::downloader::SystemDownloader;
 use typst_kit::fonts::FontStore;
+use typst_kit::packages::SystemPackages;
 use typst_syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
 
-/// Recursos compartidos entre compilaciones (fuentes del sistema + embebidas, librería estándar
-/// y caché de imágenes procesadas de forma no destructiva).
+/// Recursos compartidos entre compilaciones (fuentes del sistema + embebidas, librería estándar,
+/// caché de imágenes procesadas de forma no destructiva y gestor de paquetes de Typst Universe).
 /// Se construye una sola vez dentro del hilo `TypstWorker` para no bloquear la UI al iniciar.
 pub struct SharedCompilerEnv {
     pub library: LazyHash<Library>,
     pub fonts: FontStore,
     pub image_fx_cache: ImageFxCache,
+    pub packages: SystemPackages,
 }
 
 impl SharedCompilerEnv {
@@ -31,6 +35,7 @@ impl SharedCompilerEnv {
             library: LazyHash::new(Library::default()),
             fonts,
             image_fx_cache: ImageFxCache::default(),
+            packages: SystemPackages::new(SystemDownloader::new(user_agent())),
         }
     }
 }
@@ -146,12 +151,14 @@ impl World for StudioWorld {
                 let data = std::fs::read(&path).map_err(|e| FileError::from_io(e, &path))?;
                 Ok(Bytes::new(data))
             }
-            VirtualRoot::Package(spec) => Err(FileError::Other(Some(
-                format!(
-                    "Los paquetes externos de Typst Universe ({spec}) no están habilitados en modo local."
-                )
-                .into(),
-            ))),
+            VirtualRoot::Package(spec) => {
+                let root = self
+                    .env
+                    .packages
+                    .obtain(spec)
+                    .map_err(FileError::Package)?;
+                root.load(id.vpath())
+            }
         }
     }
 
