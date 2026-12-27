@@ -18,6 +18,7 @@ pub enum WebViewEvent {
     Undo,
     Redo,
     Save,
+    Find,
     ToggleProjects,
 }
 
@@ -176,6 +177,7 @@ impl PreviewWebViewHost {
                             "cmd:undo" => Some(WebViewEvent::Undo),
                             "cmd:redo" => Some(WebViewEvent::Redo),
                             "cmd:save" => Some(WebViewEvent::Save),
+                            "cmd:find" => Some(WebViewEvent::Find),
                             "cmd:projects" => Some(WebViewEvent::ToggleProjects),
                             _ => None,
                         }
@@ -601,6 +603,11 @@ fn build_viewer_html(
       if (k === 's') {{
         e.preventDefault();
         if (window.ipc) window.ipc.postMessage('cmd:save');
+        return;
+      }}
+      if (k === 'f') {{
+        e.preventDefault();
+        if (window.ipc) window.ipc.postMessage('cmd:find');
         return;
       }}
       if (k === 'p') {{

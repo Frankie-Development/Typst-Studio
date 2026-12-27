@@ -18,6 +18,122 @@ pub fn highlight_typst(text: &str, pal: &ThemePalette, font: &FontId, wrap_width
     job
 }
 
+/// Resaltado limpio para texto plano / scripts (`.py`, `.json`, `.txt`, etc.) sin errores de sintaxis Typst.
+pub fn highlight_plain(text: &str, pal: &ThemePalette, font: &FontId, wrap_width: f32) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = wrap_width;
+    if !text.is_empty() {
+        job.append(
+            text,
+            0.0,
+            TextFormat {
+                font_id: font.clone(),
+                color: pal.on_surface,
+                ..Default::default()
+            },
+        );
+    }
+    job
+}
+
+/// Superpone resaltados de búsqueda (`matches` como rangos de bytes ordenados y no solapados)
+/// sobre un `LayoutJob` ya coloreado por sintaxis.
+pub fn overlay_search_highlights(
+    mut job: LayoutJob,
+    matches: &[(usize, usize)],
+    active_idx: Option<usize>,
+    pal: &ThemePalette,
+) -> LayoutJob {
+    if matches.is_empty() || job.sections.is_empty() {
+        return job;
+    }
+
+    let normal_bg = if pal.is_dark {
+        Color32::from_rgba_unmultiplied(245, 158, 11, 65)
+    } else {
+        Color32::from_rgba_unmultiplied(250, 204, 21, 120)
+    };
+    let active_bg = if pal.is_dark {
+        Color32::from_rgba_unmultiplied(245, 158, 11, 165)
+    } else {
+        Color32::from_rgba_unmultiplied(245, 158, 11, 195)
+    };
+    let active_fg = if pal.is_dark {
+        Color32::from_rgb(20, 22, 27)
+    } else {
+        Color32::from_rgb(17, 24, 39)
+    };
+
+    let old_sections = std::mem::take(&mut job.sections);
+    job.sections = Vec::with_capacity(old_sections.len() + matches.len() * 2);
+
+    let mut m_idx = 0usize;
+    for sec in old_sections {
+        let sec_start: usize = sec.byte_range.start.into();
+        let sec_end: usize = sec.byte_range.end.into();
+        let mut cursor = sec_start;
+
+        while m_idx < matches.len() && matches[m_idx].1 <= cursor {
+            m_idx += 1;
+        }
+
+        let mut scan = m_idx;
+        while cursor < sec_end && scan < matches.len() {
+            let (m_start, m_end) = matches[scan];
+            if m_start >= sec_end {
+                break;
+            }
+            if m_start > cursor {
+                let mut part = sec.clone();
+                part.leading_space = if cursor == sec_start {
+                    sec.leading_space
+                } else {
+                    0.0
+                };
+                part.byte_range = egui::text::ByteIndex(cursor)..egui::text::ByteIndex(m_start);
+                job.sections.push(part);
+                cursor = m_start;
+            }
+            let hi_end = m_end.min(sec_end);
+            if hi_end > cursor {
+                let mut part = sec.clone();
+                part.leading_space = if cursor == sec_start {
+                    sec.leading_space
+                } else {
+                    0.0
+                };
+                part.byte_range = egui::text::ByteIndex(cursor)..egui::text::ByteIndex(hi_end);
+                if active_idx == Some(scan) {
+                    part.format.background = active_bg;
+                    part.format.color = active_fg;
+                } else {
+                    part.format.background = normal_bg;
+                }
+                job.sections.push(part);
+                cursor = hi_end;
+            }
+            if m_end <= sec_end {
+                scan += 1;
+            } else {
+                break;
+            }
+        }
+
+        if cursor < sec_end {
+            let mut part = sec;
+            part.leading_space = if cursor == sec_start {
+                part.leading_space
+            } else {
+                0.0
+            };
+            part.byte_range = egui::text::ByteIndex(cursor)..egui::text::ByteIndex(sec_end);
+            job.sections.push(part);
+        }
+    }
+
+    job
+}
+
 fn walk_node(
     node: &LinkedNode<'_>,
     source: &str,

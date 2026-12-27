@@ -5,6 +5,7 @@ mod shell;
 mod tabs;
 
 use crate::compiler::{
+    python_runner::{spawn_python_script, PythonRunResult},
     OutlineItem, TypstDiagnostic, TypstWorker, WorkerRequest, WorkerResponse,
 };
 use crate::config::AppConfig;
@@ -17,6 +18,7 @@ use egui::{Margin, Rect, Stroke, TextureHandle, TextureOptions, Vec2};
 use pdf_webview::{PreviewWebViewHost, WebViewEvent};
 use projects_modal::ProjectsModalState;
 use std::collections::HashMap;
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 use studio_ui::{
     apply_egui_visuals, apply_win32_dwm_to_title, handle_window_resize_edges, render_toast_overlay,
@@ -27,6 +29,7 @@ use studio_ui::{
     AppUpdater, OptionsWindowState, SidebarState, StudioLang, ThemePalette, ToastKind, ToastState,
     UpdateChannel, UpdatePollNotice, UpdaterConfig,
 };
+use tabs::workspace::editor::EditorSearchState;
 use tabs::workspace::files::ProjectFilesUiState;
 use tabs::workspace::issues::IssuesFilter;
 use tabs::workspace::versions::VersionsUiState;
@@ -86,8 +89,11 @@ pub struct TypstStudioApp {
     pub(crate) diagnostics: Vec<TypstDiagnostic>,
     pub(crate) outline_items: Vec<OutlineItem>,
     pub(crate) exporting: bool,
+    pub(crate) python_running: bool,
+    pub(crate) python_rx: Option<Receiver<PythonRunResult>>,
+    pub(crate) python_last_output: Option<PythonRunResult>,
 
-    // Estado de los 4 paneles del workspace
+    // Estado de los paneles del workspace
     pub(crate) active_mode: WorkspaceMode,
     pub(crate) sidebar: SidebarState,
     pub(crate) options_win: OptionsWindowState,
@@ -95,6 +101,7 @@ pub struct TypstStudioApp {
     pub(crate) import_menu: ContextMenuState,
     pub(crate) projects_modal_open: bool,
     pub(crate) projects_modal: ProjectsModalState,
+    pub(crate) editor_search: EditorSearchState,
     pub(crate) files_ui: ProjectFilesUiState,
     pub(crate) issues_filter: IssuesFilter,
     pub(crate) versions_ui: VersionsUiState,
@@ -207,6 +214,9 @@ impl TypstStudioApp {
             diagnostics: Vec::new(),
             outline_items: Vec::new(),
             exporting: false,
+            python_running: false,
+            python_rx: None,
+            python_last_output: None,
             active_mode: WorkspaceMode::Editor,
             sidebar: SidebarState::default(),
             options_win: OptionsWindowState::with_sidebar_compact(options_sidebar_compact),
@@ -214,6 +224,7 @@ impl TypstStudioApp {
             import_menu: ContextMenuState::default(),
             projects_modal_open: open_projects_on_start,
             projects_modal: ProjectsModalState::default(),
+            editor_search: EditorSearchState::default(),
             files_ui: ProjectFilesUiState::default(),
             issues_filter: IssuesFilter::All,
             versions_ui: VersionsUiState::default(),
@@ -273,6 +284,8 @@ impl TypstStudioApp {
             self.files_ui.reset_for_project();
             self.versions_ui.reset_for_project();
             self.ensure_versions_refreshed();
+            self.editor_search.close();
+            self.python_last_output = None;
             self.pending_jump_line = None;
             self.preview_svgs.clear();
             self.preview_svg_seq = self.preview_svg_seq.wrapping_add(1);
@@ -679,6 +692,12 @@ impl TypstStudioApp {
                 WebViewEvent::Save => {
                     self.save_active_file(true);
                 }
+                WebViewEvent::Find => {
+                    if self.active_project_id.is_some() && !self.projects_modal_open {
+                        self.active_mode = WorkspaceMode::Editor;
+                        self.editor_search.open_and_focus();
+                    }
+                }
                 WebViewEvent::ToggleProjects => {
                     self.projects_modal_open = !self.projects_modal_open;
                 }
@@ -701,10 +720,11 @@ impl TypstStudioApp {
             }
         }
 
-        let (save, toggle_projects, zoom_in, zoom_out, zoom_reset) = ctx.input(|i| {
+        let (save, find, toggle_projects, zoom_in, zoom_out, zoom_reset) = ctx.input(|i| {
             let ctrl = i.modifiers.ctrl || i.modifiers.command;
             (
                 ctrl && i.key_pressed(egui::Key::S),
+                ctrl && i.key_pressed(egui::Key::F),
                 ctrl && i.key_pressed(egui::Key::P),
                 ctrl && (i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals)),
                 ctrl && i.key_pressed(egui::Key::Minus),
@@ -713,6 +733,10 @@ impl TypstStudioApp {
         });
         if save {
             self.save_active_file(true);
+        }
+        if find && self.active_project_id.is_some() && !self.projects_modal_open {
+            self.active_mode = WorkspaceMode::Editor;
+            self.editor_search.open_and_focus();
         }
         if toggle_projects {
             self.projects_modal_open = !self.projects_modal_open;
@@ -729,6 +753,79 @@ impl TypstStudioApp {
             self.preview_fit_mode = studio_ui::widgets::ZoomFitMode::FitWidth;
             self.preview_zoom = 1.0;
             self.preview_scroll = Vec2::ZERO;
+        }
+    }
+
+    pub(crate) fn run_python_script_in_project(&mut self, ctx: &egui::Context, script_rel: &str) {
+        if self.python_running {
+            return;
+        }
+        let Some(proj_id) = self.active_project_id.clone() else {
+            return;
+        };
+        // Guardar cambios pendientes antes de ejecutar el script
+        self.save_active_file(false);
+        let root_dir = self
+            .store
+            .project_files_dir(&self.active_account_id, &proj_id);
+        let rx = spawn_python_script(root_dir, script_rel.to_string(), ctx.clone());
+        self.python_rx = Some(rx);
+        self.python_running = true;
+        let is_es = self.config.lang == StudioLang::Es;
+        self.toast.show(
+            if is_es {
+                format!("Ejecutando {script_rel}...")
+            } else {
+                format!("Running {script_rel}...")
+            },
+            ToastKind::Info,
+        );
+    }
+
+    fn poll_python_runner(&mut self) {
+        let finished = if let Some(ref rx) = self.python_rx {
+            rx.try_recv().ok()
+        } else {
+            None
+        };
+        if let Some(res) = finished {
+            self.python_rx = None;
+            self.python_running = false;
+            self.versions_ui.invalidate();
+            self.schedule_compile(true);
+            let is_es = self.config.lang == StudioLang::Es;
+            if res.ok {
+                self.toast.show(
+                    if is_es {
+                        format!(
+                            "Python completado: {} ({} ms)",
+                            res.script_rel, res.elapsed_ms
+                        )
+                    } else {
+                        format!(
+                            "Python finished: {} ({} ms)",
+                            res.script_rel, res.elapsed_ms
+                        )
+                    },
+                    ToastKind::Success,
+                );
+            } else {
+                let reason = res
+                    .stderr
+                    .lines()
+                    .last()
+                    .unwrap_or("Error al ejecutar script")
+                    .to_string();
+                self.toast.show(
+                    format!("{}: {reason}", res.script_rel),
+                    ToastKind::Error,
+                );
+            }
+            if !res.ok || !res.stdout.is_empty() || !res.stderr.is_empty() {
+                self.python_last_output = Some(res);
+            } else {
+                self.python_last_output = None;
+            }
         }
     }
 
@@ -757,6 +854,7 @@ impl eframe::App for TypstStudioApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_compiler(&ctx);
+        self.poll_python_runner();
         self.poll_webview_events(&ctx);
         self.handle_global_shortcuts(&ctx);
 

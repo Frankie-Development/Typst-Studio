@@ -1,4 +1,4 @@
-mod editor;
+pub(crate) mod editor;
 pub(crate) mod files;
 pub(crate) mod issues;
 mod outline;

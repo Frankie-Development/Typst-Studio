@@ -851,7 +851,7 @@ fn is_text_editable_file(rel: &str) -> bool {
         .unwrap_or_default();
     matches!(
         ext.as_str(),
-        "typ" | "txt" | "md" | "bib" | "json" | "yaml" | "yml" | "toml" | "csv" | "xml" | "svg"
+        "typ" | "py" | "txt" | "md" | "bib" | "json" | "yaml" | "yml" | "toml" | "csv" | "xml" | "svg"
     )
 }
 
