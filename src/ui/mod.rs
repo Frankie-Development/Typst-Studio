@@ -21,7 +21,9 @@ use std::time::{Duration, Instant};
 use studio_ui::{
     apply_egui_visuals, apply_win32_dwm_to_title, handle_window_resize_edges, render_toast_overlay,
     set_window_chrome_style, setup_fonts, sync_ui_visuals,
-    widgets::{code_editor_id, handle_code_undo_redo_shortcuts, CodeUndoHistory},
+    widgets::{
+        code_editor_id, handle_code_undo_redo_shortcuts, CodeUndoHistory, ContextMenuState,
+    },
     AppUpdater, OptionsWindowState, SidebarState, StudioLang, ThemePalette, ToastKind, ToastState,
     UpdateChannel, UpdatePollNotice, UpdaterConfig,
 };
@@ -90,6 +92,7 @@ pub struct TypstStudioApp {
     pub(crate) sidebar: SidebarState,
     pub(crate) options_win: OptionsWindowState,
     pub(crate) options_tab: OptionsTab,
+    pub(crate) import_menu: ContextMenuState,
     pub(crate) projects_modal_open: bool,
     pub(crate) projects_modal: ProjectsModalState,
     pub(crate) files_ui: ProjectFilesUiState,
@@ -208,6 +211,7 @@ impl TypstStudioApp {
             sidebar: SidebarState::default(),
             options_win: OptionsWindowState::with_sidebar_compact(options_sidebar_compact),
             options_tab: OptionsTab::Appearance,
+            import_menu: ContextMenuState::default(),
             projects_modal_open: open_projects_on_start,
             projects_modal: ProjectsModalState::default(),
             files_ui: ProjectFilesUiState::default(),
@@ -632,6 +636,7 @@ impl TypstStudioApp {
     }
 
     fn render_secondary_windows(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+        self.render_import_titlebar_menu(ctx, pal);
         self.render_options_window(ctx, pal);
         self.render_projects_modal(ctx, pal);
         self.updater
@@ -733,6 +738,7 @@ impl eframe::App for TypstStudioApp {
             && !self.preview_svgs.is_empty()
             && self.preview_viewport_rect.is_some()
             && !self.projects_modal_open
+            && !self.import_menu.open
             && !self.updater.inner.modal.open
             && !is_minimized;
 

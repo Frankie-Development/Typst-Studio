@@ -3,10 +3,20 @@ use crate::{APP_ICONS, APP_TITLE};
 use eframe::egui;
 use egui::{Align, Layout, Margin, Pos2, Rect};
 use studio_ui::{
-    effective_sidebar_collapsed_width, render_sidebar_overlay, render_titlebar, Icon,
-    SidebarConfig, SidebarItem, StudioLang, ThemePalette, TitleBarAction, TitleBarConfig,
-    TitleBarExtraBtn, TitleBarLogo, TitleBarPill,
+    effective_sidebar_collapsed_width, render_sidebar_overlay, render_titlebar,
+    widgets::{render_context_menu_popup, ContextMenuItem},
+    Icon, SidebarConfig, SidebarItem, StudioLang, ThemePalette, TitleBarAction, TitleBarConfig,
+    TitleBarExtraBtn, TitleBarLogo, TitleBarPill, ToastKind,
 };
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ImportMenuAction {
+    SingleTypProject,
+    MultiFilesProject,
+    FolderProject,
+    FilesIntoActive,
+    FolderIntoActive,
+}
 
 impl TypstStudioApp {
     pub(crate) fn render_shell_titlebar(
@@ -16,15 +26,53 @@ impl TypstStudioApp {
         pal: &ThemePalette,
     ) {
         let is_es = self.config.lang == StudioLang::Es;
-        let extra_btns = [TitleBarExtraBtn::new(
-            Icon::FolderOpen,
+        let has_project = self.active_project_id.is_some();
+
+        let save_tip = if !has_project {
             if is_es {
-                "Proyectos y documentos"
+                "Guardar (ningún proyecto abierto)"
             } else {
-                "Projects & documents"
-            },
-        )
-        .active(self.projects_modal_open)];
+                "Save (no project open)"
+            }
+        } else if self.active_file_dirty {
+            if is_es {
+                "Guardar cambios (Ctrl+S)"
+            } else {
+                "Save changes (Ctrl+S)"
+            }
+        } else if is_es {
+            "Guardar (Ctrl+S)"
+        } else {
+            "Save (Ctrl+S)"
+        };
+
+        let extra_btns = [
+            TitleBarExtraBtn::new(
+                Icon::House,
+                if is_es {
+                    "Inicio · Proyectos y espacios (Ctrl+P)"
+                } else {
+                    "Home · Projects & workspaces (Ctrl+P)"
+                },
+            )
+            .active(self.projects_modal_open),
+            TitleBarExtraBtn::new(
+                Icon::FolderOpen,
+                if is_es {
+                    "Importar archivo(s) .typ o carpeta"
+                } else {
+                    "Import .typ file(s) or folder"
+                },
+            )
+            .active(self.import_menu.open),
+            TitleBarExtraBtn::new(Icon::Save, save_tip)
+                .active(has_project && self.active_file_dirty)
+                .dot(if has_project && self.active_file_dirty {
+                    Some(pal.amber_pause)
+                } else {
+                    None
+                }),
+        ];
 
         let ver_pill = format!("v{}", env!("CARGO_PKG_VERSION"));
         let logo = APP_ICONS
@@ -53,9 +101,256 @@ impl TypstStudioApp {
             TitleBarAction::OpenSettings => self.options_win.open(),
             TitleBarAction::Close => self.config.save(),
             TitleBarAction::Extra(0) => {
+                self.import_menu.close();
                 self.projects_modal_open = !self.projects_modal_open;
             }
+            TitleBarAction::Extra(1) => {
+                if self.import_menu.open {
+                    self.import_menu.close();
+                } else {
+                    let screen = ctx.content_rect();
+                    let anchor_x = ctx
+                        .pointer_latest_pos()
+                        .map(|p| (p.x - 110.0).clamp(screen.left() + 8.0, screen.right() - 250.0))
+                        .unwrap_or((screen.right() - 280.0).max(screen.left() + 8.0));
+                    self.import_menu
+                        .open_at(Pos2::new(anchor_x, screen.top() + 48.0));
+                }
+            }
+            TitleBarAction::Extra(2) => {
+                if has_project {
+                    self.save_active_file(true);
+                } else {
+                    self.toast.show(
+                        if is_es {
+                            "Abre o crea un proyecto para guardar"
+                        } else {
+                            "Open or create a project to save"
+                        },
+                        ToastKind::Info,
+                    );
+                }
+            }
             _ => {}
+        }
+    }
+
+    pub(crate) fn render_import_titlebar_menu(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+        if !self.import_menu.open {
+            return;
+        }
+        let is_es = self.config.lang == StudioLang::Es;
+        let has_project = self.active_project_id.is_some();
+
+        let mut items = vec![
+            ContextMenuItem::action(
+                ImportMenuAction::SingleTypProject,
+                Some(Icon::FileText),
+                if is_es {
+                    "Importar archivo .typ..."
+                } else {
+                    "Import .typ file..."
+                },
+            ),
+            ContextMenuItem::action(
+                ImportMenuAction::MultiFilesProject,
+                Some(Icon::Files),
+                if is_es {
+                    "Importar varios archivos como proyecto..."
+                } else {
+                    "Import multiple files as project..."
+                },
+            ),
+            ContextMenuItem::action(
+                ImportMenuAction::FolderProject,
+                Some(Icon::FolderInput),
+                if is_es {
+                    "Importar carpeta como proyecto..."
+                } else {
+                    "Import folder as project..."
+                },
+            ),
+        ];
+
+        if has_project {
+            items.push(ContextMenuItem::Separator);
+            items.push(ContextMenuItem::action(
+                ImportMenuAction::FilesIntoActive,
+                Some(Icon::FileUp),
+                if is_es {
+                    "Añadir archivo(s) al proyecto actual..."
+                } else {
+                    "Add file(s) to current project..."
+                },
+            ));
+            items.push(ContextMenuItem::action(
+                ImportMenuAction::FolderIntoActive,
+                Some(Icon::FolderPlus),
+                if is_es {
+                    "Añadir carpeta al proyecto actual..."
+                } else {
+                    "Add folder to current project..."
+                },
+            ));
+        }
+
+        if let Some(act) = render_context_menu_popup(
+            ctx,
+            pal,
+            "typst_titlebar_import_menu",
+            &mut self.import_menu,
+            &items,
+        ) {
+            match act {
+                ImportMenuAction::SingleTypProject => {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .set_title(if is_es {
+                            "Importar archivo .typ"
+                        } else {
+                            "Import .typ file"
+                        })
+                        .add_filter("Typst", &["typ"])
+                        .pick_file()
+                    {
+                        self.import_files_as_new_project(&[path]);
+                    }
+                }
+                ImportMenuAction::MultiFilesProject => {
+                    if let Some(paths) = rfd::FileDialog::new()
+                        .set_title(if is_es {
+                            "Seleccionar archivos para el nuevo proyecto"
+                        } else {
+                            "Select files for new project"
+                        })
+                        .pick_files()
+                    {
+                        self.import_files_as_new_project(&paths);
+                    }
+                }
+                ImportMenuAction::FolderProject => {
+                    if let Some(dir) = rfd::FileDialog::new()
+                        .set_title(if is_es {
+                            "Importar carpeta como proyecto Typst"
+                        } else {
+                            "Import folder as Typst project"
+                        })
+                        .pick_folder()
+                    {
+                        match self.store.import_project_from_dir(
+                            &self.active_account_id,
+                            self.projects_modal.current_folder_id.clone(),
+                            &dir,
+                        ) {
+                            Ok(proj) => {
+                                self.reload_workspace_data();
+                                self.open_project(&proj.id);
+                                self.projects_modal_open = false;
+                                self.toast.show(
+                                    if is_es {
+                                        format!("Proyecto importado: {}", proj.name)
+                                    } else {
+                                        format!("Project imported: {}", proj.name)
+                                    },
+                                    ToastKind::Success,
+                                );
+                            }
+                            Err(e) => self.toast.show(e.to_string(), ToastKind::Error),
+                        }
+                    }
+                }
+                ImportMenuAction::FilesIntoActive => {
+                    if let Some(proj_id) = self.active_project_id.clone()
+                        && let Some(paths) = rfd::FileDialog::new()
+                            .set_title(if is_es {
+                                "Añadir archivos al proyecto actual"
+                            } else {
+                                "Add files to current project"
+                            })
+                            .pick_files()
+                    {
+                        let mut imported = 0usize;
+                        for src in paths {
+                            match self.store.import_external_file(
+                                &self.active_account_id,
+                                &proj_id,
+                                &self.files_ui.current_dir,
+                                &src,
+                            ) {
+                                Ok(_) => imported += 1,
+                                Err(e) => self.toast.show(e.to_string(), ToastKind::Error),
+                            }
+                        }
+                        if imported > 0 {
+                            self.versions_ui.invalidate();
+                            self.schedule_compile(false);
+                            self.toast.show(
+                                if is_es {
+                                    format!("{imported} archivo(s) añadido(s) al proyecto")
+                                } else {
+                                    format!("{imported} file(s) added to project")
+                                },
+                                ToastKind::Success,
+                            );
+                        }
+                    }
+                }
+                ImportMenuAction::FolderIntoActive => {
+                    if let Some(proj_id) = self.active_project_id.clone()
+                        && let Some(dir) = rfd::FileDialog::new()
+                            .set_title(if is_es {
+                                "Añadir carpeta al proyecto actual"
+                            } else {
+                                "Add folder to current project"
+                            })
+                            .pick_folder()
+                    {
+                        match self.store.import_external_dir(
+                            &self.active_account_id,
+                            &proj_id,
+                            &self.files_ui.current_dir,
+                            &dir,
+                        ) {
+                            Ok(rel) => {
+                                self.versions_ui.invalidate();
+                                self.schedule_compile(false);
+                                self.toast.show(
+                                    if is_es {
+                                        format!("Carpeta importada: {rel}")
+                                    } else {
+                                        format!("Folder imported: {rel}")
+                                    },
+                                    ToastKind::Success,
+                                );
+                            }
+                            Err(e) => self.toast.show(e.to_string(), ToastKind::Error),
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn import_files_as_new_project(&mut self, paths: &[std::path::PathBuf]) {
+        let is_es = self.config.lang == StudioLang::Es;
+        match self.store.import_project_from_files(
+            &self.active_account_id,
+            self.projects_modal.current_folder_id.clone(),
+            paths,
+        ) {
+            Ok(proj) => {
+                self.reload_workspace_data();
+                self.open_project(&proj.id);
+                self.projects_modal_open = false;
+                self.toast.show(
+                    if is_es {
+                        format!("Proyecto importado: {}", proj.name)
+                    } else {
+                        format!("Project imported: {}", proj.name)
+                    },
+                    ToastKind::Success,
+                );
+            }
+            Err(e) => self.toast.show(e.to_string(), ToastKind::Error),
         }
     }
 

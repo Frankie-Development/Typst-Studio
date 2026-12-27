@@ -48,22 +48,6 @@ impl TypstStudioApp {
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                if self.active_project_id.is_some()
-                    && icon_btn(
-                        ui,
-                        pal,
-                        Icon::Save,
-                        if is_es {
-                            "Guardar (Ctrl+S)"
-                        } else {
-                            "Save (Ctrl+S)"
-                        },
-                        self.active_file_dirty,
-                    )
-                    .clicked()
-                {
-                    self.save_active_file(true);
-                }
 
                 // Toggle para ajustar texto al ancho del panel (Word Wrap)
                 let wrap_tip = if self.config.editor_word_wrap {

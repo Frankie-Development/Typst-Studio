@@ -712,6 +712,157 @@ impl WorkspaceStore {
         Ok(rel)
     }
 
+    pub fn import_external_dir(
+        &self,
+        account_id: &str,
+        project_id: &str,
+        dest_rel_dir: &str,
+        src_dir: &Path,
+    ) -> Result<String> {
+        if !src_dir.is_dir() {
+            bail!("La carpeta origen no existe.");
+        }
+        let dir_name = src_dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| anyhow!("Nombre de carpeta inválido."))?;
+        let rel = if dest_rel_dir.trim().is_empty() {
+            dir_name.to_string()
+        } else {
+            format!("{}/{}", normalize_rel_path(dest_rel_dir)?, dir_name)
+        };
+        let base = self.project_files_dir(account_id, project_id);
+        let dst = resolve_safe_rel_path(&base, &rel)?;
+        copy_dir_recursive(src_dir, &dst)?;
+        let _ = self.touch_project(account_id, project_id);
+        Ok(rel)
+    }
+
+    pub fn import_project_from_files(
+        &self,
+        account_id: &str,
+        folder_id: Option<String>,
+        src_files: &[PathBuf],
+    ) -> Result<ProjectMeta> {
+        let valid: Vec<&PathBuf> = src_files.iter().filter(|p| p.is_file()).collect();
+        if valid.is_empty() {
+            bail!("No se seleccionaron archivos válidos.");
+        }
+
+        let primary_typ = valid
+            .iter()
+            .find(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.eq_ignore_ascii_case("main.typ"))
+            })
+            .or_else(|| {
+                valid.iter().find(|p| {
+                    p.extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| e.eq_ignore_ascii_case("typ"))
+                })
+            })
+            .copied();
+
+        let proj_name = primary_typ
+            .or_else(|| valid.first().copied())
+            .and_then(|p| p.file_stem())
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("Proyecto importado")
+            .to_string();
+
+        let main_file = primary_typ
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .unwrap_or("main.typ")
+            .to_string();
+
+        let mut index = self.load_account_index(account_id);
+        if let Some(ref fid) = folder_id
+            && !index.folders.iter().any(|f| &f.id == fid)
+        {
+            bail!("La carpeta destino no existe.");
+        }
+
+        let project_id = generate_id("prj");
+        let files_dir = self.project_files_dir(account_id, &project_id);
+        std::fs::create_dir_all(&files_dir)?;
+
+        for src in &valid {
+            if let Some(fname) = src.file_name().and_then(|n| n.to_str()) {
+                let dst = resolve_safe_rel_path(&files_dir, fname)?;
+                std::fs::copy(src, dst)?;
+            }
+        }
+
+        if primary_typ.is_none() && !files_dir.join(&main_file).is_file() {
+            std::fs::write(files_dir.join(&main_file), "")?;
+        }
+
+        let now = now_unix();
+        let meta = ProjectMeta {
+            id: project_id,
+            name: proj_name,
+            folder_id,
+            main_file,
+            template_id: None,
+            created_unix: now,
+            updated_unix: now,
+        };
+        index.projects.insert(0, meta.clone());
+        self.save_account_index(account_id, &index)?;
+        Ok(meta)
+    }
+
+    pub fn import_project_from_dir(
+        &self,
+        account_id: &str,
+        folder_id: Option<String>,
+        src_dir: &Path,
+    ) -> Result<ProjectMeta> {
+        if !src_dir.is_dir() {
+            bail!("La carpeta origen no existe.");
+        }
+        let proj_name = src_dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("Proyecto importado")
+            .to_string();
+
+        let mut index = self.load_account_index(account_id);
+        if let Some(ref fid) = folder_id
+            && !index.folders.iter().any(|f| &f.id == fid)
+        {
+            bail!("La carpeta destino no existe.");
+        }
+
+        let project_id = generate_id("prj");
+        let files_dir = self.project_files_dir(account_id, &project_id);
+        copy_dir_recursive(src_dir, &files_dir)?;
+
+        let main_file = detect_main_typ(&files_dir).unwrap_or_else(|| "main.typ".to_string());
+        if !files_dir.join(&main_file).is_file() {
+            std::fs::write(files_dir.join(&main_file), "")?;
+        }
+
+        let now = now_unix();
+        let meta = ProjectMeta {
+            id: project_id,
+            name: proj_name,
+            folder_id,
+            main_file,
+            template_id: None,
+            created_unix: now,
+            updated_unix: now,
+        };
+        index.projects.insert(0, meta.clone());
+        self.save_account_index(account_id, &index)?;
+        Ok(meta)
+    }
+
     pub fn rename_project_entry(
         &self,
         account_id: &str,
