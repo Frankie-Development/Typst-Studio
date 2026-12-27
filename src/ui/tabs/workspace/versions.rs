@@ -641,7 +641,8 @@ impl TypstStudioApp {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 6.0;
-                        let list_w = ui.available_width();
+                        let list_w = (ui.available_width() - 6.0).max(160.0);
+                        ui.set_width(list_w);
                         let total = history.len();
 
                         for (idx, commit) in history.iter().enumerate() {
@@ -799,233 +800,236 @@ fn render_commit_card(
             .corner_radius(CornerRadius::same(8))
             .inner_margin(Margin::symmetric(10, 8))
             .show(ui, |ui| {
-                ui.set_width((card_w - 22.0).max(90.0));
-                ui.spacing_mut().item_spacing.y = 5.0;
+                let inner_w = (card_w - 22.0).max(90.0);
+                ui.vertical(|ui| {
+                    ui.set_width(inner_w);
+                    ui.spacing_mut().item_spacing.y = 5.0;
 
-                // Fila 1: Mensaje + Hash corto (clickeable para expandir/contraer)
-                let hdr_w = ui.available_width();
-                let (hdr_r, hdr_resp) =
-                    ui.allocate_exact_size(Vec2::new(hdr_w, 20.0), Sense::click());
-                if hdr_resp.hovered() {
-                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                }
-                if hdr_resp.clicked() {
-                    out.toggle_expand = true;
-                }
-
-                let hash_font = FontId::monospace(10.5);
-                let hash_gal = ui.painter().layout_no_wrap(
-                    commit.short_id().to_string(),
-                    hash_font,
-                    pal.accent_on_soft,
-                );
-                let hash_w = hash_gal.size().x + 12.0;
-                let hash_rect = Rect::from_min_size(
-                    Pos2::new(hdr_r.right() - hash_w, hdr_r.center().y - 9.0),
-                    Vec2::new(hash_w, 18.0),
-                );
-                ui.painter().rect(
-                    hash_rect,
-                    CornerRadius::same(5),
-                    pal.accent_soft,
-                    Stroke::new(1.0, pal.accent_border),
-                    StrokeKind::Inside,
-                );
-                ui.painter().galley(
-                    Pos2::new(
-                        hash_rect.center().x - hash_gal.size().x * 0.5,
-                        (hash_rect.center().y - hash_gal.size().y * 0.5).round(),
-                    ),
-                    hash_gal,
-                    pal.accent_on_soft,
-                );
-
-                let msg_font = semibold(12.0);
-                let max_msg_w = (hash_rect.left() - hdr_r.left() - 8.0).max(40.0);
-                let shown_msg =
-                    truncate_text_to_width(ui.painter(), &commit.message, msg_font.clone(), max_msg_w);
-                let msg_gal = ui
-                    .painter()
-                    .layout_no_wrap(shown_msg, msg_font, pal.on_surface);
-                ui.painter().galley(
-                    Pos2::new(hdr_r.left(), (hdr_r.center().y - msg_gal.size().y * 0.5).round()),
-                    msg_gal,
-                    pal.on_surface,
-                );
-
-                // Fila 2: Badges de rama + fecha relativa + resumen +A ~M -D
-                let (added, modified, deleted) =
-                    commit.changes.iter().fold((0usize, 0usize, 0usize), |(a, m, d), c| match c.kind {
-                        FileChangeKind::Added => (a + 1, m, d),
-                        FileChangeKind::Modified => (a, m + 1, d),
-                        FileChangeKind::Deleted => (a, m, d + 1),
-                    });
-
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(5.0, 3.0);
-                    if is_head {
-                        paint_badge(
-                            ui,
-                            "HEAD",
-                            pal.on_accent,
-                            pal.accent,
-                            pal.accent,
-                        );
+                    // Fila 1: Mensaje + Hash corto (clickeable para expandir/contraer)
+                    let hdr_w = inner_w;
+                    let (hdr_r, hdr_resp) =
+                        ui.allocate_exact_size(Vec2::new(hdr_w, 20.0), Sense::click());
+                    if hdr_resp.hovered() {
+                        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                     }
-                    for b in branches_here {
-                        let is_cur = b == current_branch;
-                        paint_badge(
-                            ui,
-                            b,
-                            if is_cur {
-                                pal.accent_on_soft
-                            } else {
-                                pal.on_surface_muted
-                            },
-                            if is_cur {
-                                pal.accent_soft
-                            } else {
-                                pal.surface_elevated
-                            },
-                            if is_cur {
-                                pal.accent_border
-                            } else {
-                                pal.outline
-                            },
-                        );
-                        if !is_cur && b != "main" && is_expanded {
-                            let (xr, xresp) =
-                                ui.allocate_exact_size(Vec2::splat(16.0), Sense::click());
-                            if xresp.hovered() {
-                                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                            }
-                            paint_icon(
-                                ui.painter(),
-                                xr.center(),
-                                Icon::Trash2,
-                                11.0,
-                                if xresp.hovered() {
-                                    pal.red_disconnect
+                    if hdr_resp.clicked() {
+                        out.toggle_expand = true;
+                    }
+
+                    let hash_font = FontId::monospace(10.5);
+                    let hash_gal = ui.painter().layout_no_wrap(
+                        commit.short_id().to_string(),
+                        hash_font,
+                        pal.accent_on_soft,
+                    );
+                    let hash_w = hash_gal.size().x + 12.0;
+                    let hash_rect = Rect::from_min_size(
+                        Pos2::new(hdr_r.right() - hash_w, hdr_r.center().y - 9.0),
+                        Vec2::new(hash_w, 18.0),
+                    );
+                    ui.painter().rect(
+                        hash_rect,
+                        CornerRadius::same(5),
+                        pal.accent_soft,
+                        Stroke::new(1.0, pal.accent_border),
+                        StrokeKind::Inside,
+                    );
+                    ui.painter().galley(
+                        Pos2::new(
+                            hash_rect.center().x - hash_gal.size().x * 0.5,
+                            (hash_rect.center().y - hash_gal.size().y * 0.5).round(),
+                        ),
+                        hash_gal,
+                        pal.accent_on_soft,
+                    );
+
+                    let msg_font = semibold(12.0);
+                    let max_msg_w = (hash_rect.left() - hdr_r.left() - 8.0).max(40.0);
+                    let shown_msg = truncate_text_to_width(
+                        ui.painter(),
+                        &commit.message,
+                        msg_font.clone(),
+                        max_msg_w,
+                    );
+                    let msg_gal = ui
+                        .painter()
+                        .layout_no_wrap(shown_msg, msg_font, pal.on_surface);
+                    ui.painter().galley(
+                        Pos2::new(hdr_r.left(), (hdr_r.center().y - msg_gal.size().y * 0.5).round()),
+                        msg_gal,
+                        pal.on_surface,
+                    );
+
+                    // Fila 2: Badges de rama + fecha relativa + resumen +A ~M -D
+                    let (added, modified, deleted) = commit.changes.iter().fold(
+                        (0usize, 0usize, 0usize),
+                        |(a, m, d), c| match c.kind {
+                            FileChangeKind::Added => (a + 1, m, d),
+                            FileChangeKind::Modified => (a, m + 1, d),
+                            FileChangeKind::Deleted => (a, m, d + 1),
+                        },
+                    );
+
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(5.0, 3.0);
+                        if is_head {
+                            paint_badge(ui, "HEAD", pal.on_accent, pal.accent, pal.accent);
+                        }
+                        for b in branches_here {
+                            let is_cur = b == current_branch;
+                            paint_badge(
+                                ui,
+                                b,
+                                if is_cur {
+                                    pal.accent_on_soft
                                 } else {
                                     pal.on_surface_muted
                                 },
-                            );
-                            if xresp
-                                .on_hover_text(if is_es {
-                                    "Eliminar rama"
+                                if is_cur {
+                                    pal.accent_soft
                                 } else {
-                                    "Delete branch"
-                                })
-                                .clicked()
-                            {
-                                out.delete_branch = Some(b.clone());
+                                    pal.surface_elevated
+                                },
+                                if is_cur {
+                                    pal.accent_border
+                                } else {
+                                    pal.outline
+                                },
+                            );
+                            if !is_cur && b != "main" && is_expanded {
+                                let (xr, xresp) =
+                                    ui.allocate_exact_size(Vec2::splat(16.0), Sense::click());
+                                if xresp.hovered() {
+                                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                }
+                                paint_icon(
+                                    ui.painter(),
+                                    xr.center(),
+                                    Icon::Trash2,
+                                    11.0,
+                                    if xresp.hovered() {
+                                        pal.red_disconnect
+                                    } else {
+                                        pal.on_surface_muted
+                                    },
+                                );
+                                if xresp
+                                    .on_hover_text(if is_es {
+                                        "Eliminar rama"
+                                    } else {
+                                        "Delete branch"
+                                    })
+                                    .clicked()
+                                {
+                                    out.delete_branch = Some(b.clone());
+                                }
                             }
                         }
-                    }
 
-                    let rel_time = format_relative_time(commit.created_unix, is_es);
-                    ui.label(
-                        RichText::new(format!("{} · {}", commit.author, rel_time))
-                            .size(10.5)
-                            .color(pal.on_surface_muted),
-                    );
+                        let rel_time = format_relative_time(commit.created_unix, is_es);
+                        ui.label(
+                            RichText::new(format!("{} · {}", commit.author, rel_time))
+                                .size(10.5)
+                                .color(pal.on_surface_muted),
+                        );
 
-                    if added > 0 {
-                        ui.label(
-                            RichText::new(format!("+{added}"))
-                                .font(FontId::monospace(10.5))
-                                .color(pal.led_green),
-                        );
-                    }
-                    if modified > 0 {
-                        ui.label(
-                            RichText::new(format!("~{modified}"))
-                                .font(FontId::monospace(10.5))
-                                .color(pal.amber_pause),
-                        );
-                    }
-                    if deleted > 0 {
-                        ui.label(
-                            RichText::new(format!("-{deleted}"))
-                                .font(FontId::monospace(10.5))
-                                .color(pal.red_disconnect),
-                        );
-                    }
-                });
-
-                // Detalle expandido: archivos cambiados + botón Restaurar versión
-                if is_expanded {
-                    paint_divider(ui, pal);
-
-                    if commit.changes.is_empty() {
-                        ui.label(
-                            RichText::new(if is_es {
-                                format!("Snapshot completo ({} archivo(s))", commit.files.len())
-                            } else {
-                                format!("Full snapshot ({} file(s))", commit.files.len())
-                            })
-                            .size(11.0)
-                            .color(pal.on_surface_muted),
-                        );
-                    } else {
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        for ch in &commit.changes {
-                            render_change_line(ui, pal, ch.kind, &ch.rel_path);
+                        if added > 0 {
+                            ui.label(
+                                RichText::new(format!("+{added}"))
+                                    .font(FontId::monospace(10.5))
+                                    .color(pal.led_green),
+                            );
                         }
-                        ui.spacing_mut().item_spacing.y = 6.0;
-                    }
+                        if modified > 0 {
+                            ui.label(
+                                RichText::new(format!("~{modified}"))
+                                    .font(FontId::monospace(10.5))
+                                    .color(pal.amber_pause),
+                            );
+                        }
+                        if deleted > 0 {
+                            ui.label(
+                                RichText::new(format!("-{deleted}"))
+                                    .font(FontId::monospace(10.5))
+                                    .color(pal.red_disconnect),
+                            );
+                        }
+                    });
 
-                    ui.add_space(2.0);
-                    if is_confirming_restore {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing.x = 6.0;
+                    // Detalle expandido: archivos cambiados + botón Restaurar versión
+                    if is_expanded {
+                        paint_divider(ui, pal);
+
+                        if commit.changes.is_empty() {
                             ui.label(
                                 RichText::new(if is_es {
-                                    "¿Sobrescribir archivos actuales con esta versión?"
+                                    format!("Snapshot completo ({} archivo(s))", commit.files.len())
                                 } else {
-                                    "Overwrite current files with this version?"
+                                    format!("Full snapshot ({} file(s))", commit.files.len())
                                 })
                                 .size(11.0)
-                                .color(pal.amber_pause),
+                                .color(pal.on_surface_muted),
                             );
-                            if small_danger_btn(
-                                ui,
-                                pal,
-                                if is_es { "Sí, restaurar" } else { "Yes, restore" },
-                                98.0,
-                                24.0,
-                            ) {
-                                out.confirm_restore = true;
+                        } else {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            for ch in &commit.changes {
+                                render_change_line(ui, pal, ch.kind, &ch.rel_path);
                             }
-                            if small_secondary_btn(
-                                ui,
-                                pal,
-                                if is_es { "Cancelar" } else { "Cancel" },
-                                72.0,
-                                24.0,
-                            ) {
-                                out.cancel_restore = true;
-                            }
-                        });
-                    } else {
-                        ui.horizontal(|ui| {
-                            if small_accent_icon_btn(
-                                ui,
-                                pal,
-                                Icon::RotateCcw,
-                                if is_es {
-                                    "Restaurar esta versión"
-                                } else {
-                                    "Restore this version"
-                                },
-                                156.0,
-                                26.0,
-                            ) {
-                                out.request_restore = true;
-                            }
-                        });
+                            ui.spacing_mut().item_spacing.y = 6.0;
+                        }
+
+                        ui.add_space(2.0);
+                        if is_confirming_restore {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                ui.label(
+                                    RichText::new(if is_es {
+                                        "¿Sobrescribir archivos actuales con esta versión?"
+                                    } else {
+                                        "Overwrite current files with this version?"
+                                    })
+                                    .size(11.0)
+                                    .color(pal.amber_pause),
+                                );
+                                if small_danger_btn(
+                                    ui,
+                                    pal,
+                                    if is_es { "Sí, restaurar" } else { "Yes, restore" },
+                                    98.0,
+                                    24.0,
+                                ) {
+                                    out.confirm_restore = true;
+                                }
+                                if small_secondary_btn(
+                                    ui,
+                                    pal,
+                                    if is_es { "Cancelar" } else { "Cancel" },
+                                    72.0,
+                                    24.0,
+                                ) {
+                                    out.cancel_restore = true;
+                                }
+                            });
+                        } else {
+                            ui.horizontal(|ui| {
+                                if small_accent_icon_btn(
+                                    ui,
+                                    pal,
+                                    Icon::RotateCcw,
+                                    if is_es {
+                                        "Restaurar esta versión"
+                                    } else {
+                                        "Restore this version"
+                                    },
+                                    156.0,
+                                    26.0,
+                                ) {
+                                    out.request_restore = true;
+                                }
+                            });
+                        }
                     }
-                }
+                });
             });
 
         (rail_origin, frame_resp.response.rect)
