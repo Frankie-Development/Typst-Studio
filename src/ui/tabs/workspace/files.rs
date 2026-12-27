@@ -1,9 +1,9 @@
-use crate::models::ProjectFileEntry;
+use crate::models::{ImageFxRule, ProjectFileEntry};
 use crate::ui::{TypstStudioApp, WorkspaceMode};
 use eframe::egui;
 use egui::{
-    Align, CornerRadius, CursorIcon, FontId, Id, Layout, Margin, Order, RichText, Sense, Stroke,
-    Vec2,
+    Align, Color32, CornerRadius, CursorIcon, FontId, Id, Layout, Margin, Order, Pos2, RichText,
+    Sense, Stroke, Vec2,
 };
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -11,14 +11,60 @@ use studio_ui::{
     paint_icon, semibold,
     widgets::{
         button_group_elevated, file_tree_icon, icon_btn, live_drag_pointer_pos, paint_divider,
-        render_folder_contents_panel, render_guided_tree_panel, small_accent_btn,
-        small_secondary_btn, styled_singleline_input, ButtonGroupAction, ButtonGroupItem,
-        FolderContentItem, FolderContentsConfig, GuidedTreeActionBtn, GuidedTreeNode,
-        GuidedTreePanelConfig, GuidedTreePanelState, GuidedTreeRowExtras, SplitOrientation,
-        SplitPaneConfig, SplitPaneLayout,
+        render_context_menu_popup, render_folder_contents_panel, render_guided_tree_panel,
+        small_accent_btn, small_secondary_btn, styled_singleline_input, ButtonGroupAction,
+        ButtonGroupItem, ContextMenuItem, ContextMenuState, FolderContentItem,
+        FolderContentsConfig, GuidedTreeActionBtn, GuidedTreeNode, GuidedTreePanelConfig,
+        GuidedTreePanelState, GuidedTreeRowExtras, SplitOrientation, SplitPaneConfig,
+        SplitPaneLayout,
     },
     Icon, StudioLang, ThemePalette, ToastKind,
 };
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ImageFxPopoverMode {
+    RemoveWhiteBg,
+    Watermark,
+}
+
+#[derive(Clone)]
+pub(crate) struct ImageFxPopoverState {
+    pub rel_path: String,
+    pub pos: Pos2,
+    pub mode: ImageFxPopoverMode,
+    pub threshold: u8,
+    pub trim: bool,
+    pub opacity_pct: u8,
+    pub remove_white_bg: bool,
+}
+
+impl ImageFxPopoverState {
+    fn to_rule(&self) -> ImageFxRule {
+        match self.mode {
+            ImageFxPopoverMode::RemoveWhiteBg => ImageFxRule::RemoveWhiteBg {
+                threshold: self.threshold,
+                trim: self.trim,
+            },
+            ImageFxPopoverMode::Watermark => ImageFxRule::Watermark {
+                opacity_pct: self.opacity_pct,
+                remove_white_bg: self.remove_white_bg,
+                threshold: self.threshold,
+            },
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FileCtxAction {
+    Open,
+    RunPython,
+    SetMain,
+    FxRemoveWhite,
+    FxWatermark,
+    FxClear,
+    Rename,
+    Delete,
+}
 
 #[derive(Default)]
 pub(crate) struct ProjectFilesUiState {
@@ -31,6 +77,11 @@ pub(crate) struct ProjectFilesUiState {
     pub rename_buf: String,
     /// Ruta relativa del archivo o carpeta que se está arrastrando internamente.
     pub dragging_rel_path: Option<String>,
+    /// Menú contextual de clic derecho sobre archivos/carpetas.
+    pub ctx_menu: ContextMenuState,
+    pub ctx_target: Option<String>,
+    /// Popover no destructivo de efectos de imagen (Multiply / Marca de agua).
+    pub fx_popover: Option<ImageFxPopoverState>,
 }
 
 impl ProjectFilesUiState {
@@ -43,6 +94,9 @@ impl ProjectFilesUiState {
         self.rename_target = None;
         self.rename_buf.clear();
         self.dragging_rel_path = None;
+        self.ctx_menu.close();
+        self.ctx_target = None;
+        self.fx_popover = None;
     }
 }
 
@@ -58,6 +112,8 @@ struct FilesPanelActions {
     drop_move: Option<(String, String)>,
     /// Importar archivos del sistema arrastrados sobre una carpeta destino.
     drop_external: Option<(Vec<PathBuf>, String)>,
+    /// Clic derecho `(rel_path, pos)` para abrir el menú contextual.
+    context_menu: Option<(String, Pos2)>,
 }
 
 impl TypstStudioApp {
@@ -377,12 +433,14 @@ impl TypstStudioApp {
             .list_project_entries(&self.active_account_id, &proj_id, &self.files_ui.current_dir)
             .unwrap_or_default();
         let main_file = self.current_project_main_file();
+        let image_fx_map = self.current_project_image_fx();
 
         let tree_nodes = build_guided_nodes(&all_entries);
         let content_items = build_folder_content_items(
             &current_entries,
             &self.active_file_name,
             &main_file,
+            &image_fx_map,
         );
 
         let avail = ui.available_size();
@@ -549,6 +607,9 @@ impl TypstStudioApp {
             if let Some(ext) = tree_out.drop_external {
                 actions.drop_external = Some(ext);
             }
+            if let Some(ctx_req) = tree_out.context_menu {
+                actions.context_menu = Some(ctx_req);
+            }
 
             // Consolidar acciones del panel derecho
             merge_contents_actions(&mut actions, contents_out);
@@ -610,6 +671,211 @@ impl TypstStudioApp {
         if pointer_released {
             self.files_ui.dragging_rel_path = None;
         }
+
+        // Abrir menú contextual si hubo clic derecho en árbol o panel derecho
+        if let Some((rel, pos)) = actions.context_menu {
+            self.files_ui.fx_popover = None;
+            self.files_ui.ctx_target = Some(rel);
+            self.files_ui.ctx_menu.open_at(pos);
+        }
+
+        // Renderizar menú contextual de archivos (efectos de imagen no destructivos, Python, etc.)
+        if self.files_ui.ctx_menu.open
+            && let Some(target_rel) = self.files_ui.ctx_target.clone()
+        {
+            let target_entry = all_entries.iter().find(|e| e.rel_path == target_rel);
+            let is_dir = target_entry.is_some_and(|e| e.is_dir);
+            let is_img = !is_dir && is_processable_image(&target_rel);
+            let is_py = !is_dir && target_rel.to_ascii_lowercase().ends_with(".py");
+            let is_typ = !is_dir && target_rel.to_ascii_lowercase().ends_with(".typ");
+            let has_fx = image_fx_map.contains_key(&target_rel);
+            let click_pos = self.files_ui.ctx_menu.pos;
+
+            let mut items: Vec<ContextMenuItem<'_, FileCtxAction>> = Vec::new();
+            if is_py {
+                items.push(ContextMenuItem::action(
+                    FileCtxAction::RunPython,
+                    Some(Icon::Play),
+                    if is_es {
+                        "Ejecutar script Python"
+                    } else {
+                        "Run Python script"
+                    },
+                ));
+            }
+            if is_dir || is_text_editable_file(&target_rel) {
+                items.push(ContextMenuItem::action(
+                    FileCtxAction::Open,
+                    Some(if is_dir {
+                        Icon::FolderOpen
+                    } else {
+                        Icon::Code
+                    }),
+                    if is_dir {
+                        if is_es { "Abrir carpeta" } else { "Open folder" }
+                    } else if is_es {
+                        "Abrir en editor"
+                    } else {
+                        "Open in editor"
+                    },
+                ));
+            }
+            if is_typ && target_rel != main_file {
+                items.push(ContextMenuItem::action(
+                    FileCtxAction::SetMain,
+                    Some(Icon::Star),
+                    if is_es {
+                        "Establecer como principal"
+                    } else {
+                        "Set as main file"
+                    },
+                ));
+            }
+            if is_img {
+                if !items.is_empty() {
+                    items.push(ContextMenuItem::Separator);
+                }
+                items.push(ContextMenuItem::action(
+                    FileCtxAction::FxRemoveWhite,
+                    Some(Icon::WandSparkles),
+                    if is_es {
+                        "Quitar fondo blanco (Multiply)..."
+                    } else {
+                        "Remove white background (Multiply)..."
+                    },
+                ));
+                items.push(ContextMenuItem::action(
+                    FileCtxAction::FxWatermark,
+                    Some(Icon::Droplet),
+                    if is_es {
+                        "Crear marca de agua (opacidad %)..."
+                    } else {
+                        "Create watermark (opacity %)..."
+                    },
+                ));
+                if has_fx {
+                    items.push(ContextMenuItem::action(
+                        FileCtxAction::FxClear,
+                        Some(Icon::RotateCcw),
+                        if is_es {
+                            "Restaurar imagen original"
+                        } else {
+                            "Restore original image"
+                        },
+                    ));
+                }
+            }
+
+            if !items.is_empty() {
+                items.push(ContextMenuItem::Separator);
+            }
+            items.push(ContextMenuItem::action(
+                FileCtxAction::Rename,
+                Some(Icon::Pencil),
+                if is_es { "Renombrar" } else { "Rename" },
+            ));
+            items.push(
+                ContextMenuItem::danger(
+                    FileCtxAction::Delete,
+                    Some(Icon::Trash2),
+                    if is_es { "Eliminar" } else { "Delete" },
+                )
+                .enabled(target_rel != main_file),
+            );
+
+            if let Some(act) = render_context_menu_popup(
+                ui.ctx(),
+                pal,
+                "typst_files_item_ctx",
+                &mut self.files_ui.ctx_menu,
+                &items,
+            ) {
+                match act {
+                    FileCtxAction::Open => {
+                        if is_dir {
+                            actions.nav_dir = Some(target_rel);
+                        } else {
+                            actions.open_file = Some(target_rel);
+                        }
+                    }
+                    FileCtxAction::RunPython => {
+                        self.run_python_script_in_project(ui.ctx(), &target_rel);
+                    }
+                    FileCtxAction::SetMain => {
+                        actions.set_main = Some(target_rel);
+                    }
+                    FileCtxAction::FxRemoveWhite => {
+                        let existing = image_fx_map.get(&target_rel).cloned();
+                        let (threshold, trim) = match existing {
+                            Some(ImageFxRule::RemoveWhiteBg { threshold, trim }) => {
+                                (threshold, trim)
+                            }
+                            _ => (235, true),
+                        };
+                        let st = ImageFxPopoverState {
+                            rel_path: target_rel.clone(),
+                            pos: click_pos,
+                            mode: ImageFxPopoverMode::RemoveWhiteBg,
+                            threshold,
+                            trim,
+                            opacity_pct: 8,
+                            remove_white_bg: true,
+                        };
+                        let rule = st.to_rule();
+                        self.files_ui.fx_popover = Some(st);
+                        self.apply_non_destructive_image_fx(&proj_id, &target_rel, Some(rule));
+                    }
+                    FileCtxAction::FxWatermark => {
+                        let existing = image_fx_map.get(&target_rel).cloned();
+                        let (opacity_pct, remove_white_bg, threshold) = match existing {
+                            Some(ImageFxRule::Watermark {
+                                opacity_pct,
+                                remove_white_bg,
+                                threshold,
+                            }) => (opacity_pct, remove_white_bg, threshold),
+                            _ => (8, true, 245),
+                        };
+                        let st = ImageFxPopoverState {
+                            rel_path: target_rel.clone(),
+                            pos: click_pos,
+                            mode: ImageFxPopoverMode::Watermark,
+                            threshold,
+                            trim: false,
+                            opacity_pct,
+                            remove_white_bg,
+                        };
+                        let rule = st.to_rule();
+                        self.files_ui.fx_popover = Some(st);
+                        self.apply_non_destructive_image_fx(&proj_id, &target_rel, Some(rule));
+                    }
+                    FileCtxAction::FxClear => {
+                        self.apply_non_destructive_image_fx(&proj_id, &target_rel, None);
+                        self.toast.show(
+                            if is_es {
+                                format!("Imagen restaurada al original: {target_rel}")
+                            } else {
+                                format!("Image restored to original: {target_rel}")
+                            },
+                            ToastKind::Info,
+                        );
+                    }
+                    FileCtxAction::Rename => {
+                        let short = target_rel
+                            .rsplit_once('/')
+                            .map(|(_, n)| n)
+                            .unwrap_or(&target_rel)
+                            .to_string();
+                        actions.rename = Some((target_rel, short));
+                    }
+                    FileCtxAction::Delete => {
+                        actions.delete = Some(target_rel);
+                    }
+                }
+            }
+        }
+
+        // Popover interactivo para ajustar efectos no destructivos de imagen en vivo
+        self.render_image_fx_popover(ui.ctx(), pal, &proj_id, is_es);
 
         // Procesar acciones recolectadas
         if let Some((src_rel, dest_dir)) = actions.drop_move {
@@ -756,6 +1022,7 @@ impl TypstStudioApp {
                         {
                             self.files_ui.current_dir.clear();
                         }
+                        self.reload_workspace_data();
                         self.versions_ui.invalidate();
                         self.schedule_compile(false);
                         self.toast.show(
@@ -769,6 +1036,286 @@ impl TypstStudioApp {
                     }
                     Err(e) => self.toast.show(e.to_string(), ToastKind::Error),
                 }
+            }
+        }
+    }
+
+    fn apply_non_destructive_image_fx(
+        &mut self,
+        proj_id: &str,
+        rel_path: &str,
+        rule: Option<ImageFxRule>,
+    ) {
+        match self.store.set_project_image_fx(
+            &self.active_account_id,
+            proj_id,
+            rel_path,
+            rule,
+        ) {
+            Ok(()) => {
+                self.reload_workspace_data();
+                self.schedule_compile(false);
+            }
+            Err(e) => self.toast.show(e.to_string(), ToastKind::Error),
+        }
+    }
+
+    fn render_image_fx_popover(
+        &mut self,
+        ctx: &egui::Context,
+        pal: &ThemePalette,
+        proj_id: &str,
+        is_es: bool,
+    ) {
+        let Some(mut st) = self.files_ui.fx_popover.clone() else {
+            return;
+        };
+
+        let screen = ctx.content_rect();
+        let pop_w = 278.0;
+        let pop_h = match st.mode {
+            ImageFxPopoverMode::RemoveWhiteBg => 184.0,
+            ImageFxPopoverMode::Watermark => 218.0,
+        };
+        let pos = Pos2::new(
+            st.pos
+                .x
+                .clamp(screen.left() + 8.0, (screen.right() - pop_w - 8.0).max(8.0)),
+            st.pos
+                .y
+                .clamp(screen.top() + 52.0, (screen.bottom() - pop_h - 8.0).max(52.0)),
+        );
+
+        let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let mut clear_fx = false;
+        let mut changed = false;
+
+        let area_resp = egui::Area::new(Id::unique("typst_image_fx_popover"))
+            .order(Order::Foreground)
+            .fixed_pos(pos)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(pal.surface_card)
+                    .stroke(Stroke::new(1.0, pal.accent_border))
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(Margin::same(12))
+                    .shadow(egui::Shadow {
+                        offset: [0, 8],
+                        blur: 24,
+                        spread: 0,
+                        color: Color32::from_black_alpha(if pal.is_dark { 145 } else { 45 }),
+                    })
+                    .show(ui, |ui| {
+                        ui.set_width(pop_w - 24.0);
+                        ui.spacing_mut().item_spacing.y = 8.0;
+
+                        let short_name = st
+                            .rel_path
+                            .rsplit_once('/')
+                            .map(|(_, n)| n)
+                            .unwrap_or(&st.rel_path);
+                        let title = match st.mode {
+                            ImageFxPopoverMode::RemoveWhiteBg => {
+                                if is_es {
+                                    "Quitar fondo blanco (Multiply)"
+                                } else {
+                                    "Remove white bg (Multiply)"
+                                }
+                            }
+                            ImageFxPopoverMode::Watermark => {
+                                if is_es {
+                                    "Marca de agua (no destructiva)"
+                                } else {
+                                    "Watermark (non-destructive)"
+                                }
+                            }
+                        };
+
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(title)
+                                    .font(semibold(12.0))
+                                    .color(pal.on_surface),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if icon_btn(
+                                    ui,
+                                    pal,
+                                    Icon::X,
+                                    if is_es { "Cerrar" } else { "Close" },
+                                    false,
+                                )
+                                .clicked()
+                                {
+                                    close = true;
+                                }
+                            });
+                        });
+
+                        ui.label(
+                            RichText::new(if is_es {
+                                format!("{short_name} · archivo original intacto")
+                            } else {
+                                format!("{short_name} · original file untouched")
+                            })
+                            .size(10.5)
+                            .color(pal.on_surface_muted),
+                        );
+
+                        paint_divider(ui, pal);
+
+                        match st.mode {
+                            ImageFxPopoverMode::RemoveWhiteBg => {
+                                let mut thr = st.threshold as u32;
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(if is_es {
+                                            "Umbral blanco:"
+                                        } else {
+                                            "White threshold:"
+                                        })
+                                        .size(11.5)
+                                        .color(pal.on_surface),
+                                    );
+                                    if ui
+                                        .add(
+                                            egui::Slider::new(&mut thr, 150..=255)
+                                                .clamping(egui::SliderClamping::Always),
+                                        )
+                                        .changed()
+                                    {
+                                        st.threshold = thr as u8;
+                                        changed = true;
+                                    }
+                                });
+                                if ui
+                                    .checkbox(
+                                        &mut st.trim,
+                                        if is_es {
+                                            "Recortar márgenes vacíos"
+                                        } else {
+                                            "Trim transparent margins"
+                                        },
+                                    )
+                                    .changed()
+                                {
+                                    changed = true;
+                                }
+                            }
+                            ImageFxPopoverMode::Watermark => {
+                                let mut op = st.opacity_pct as u32;
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(if is_es {
+                                            "Opacidad (%):"
+                                        } else {
+                                            "Opacity (%):"
+                                        })
+                                        .size(11.5)
+                                        .color(pal.on_surface),
+                                    );
+                                    if ui
+                                        .add(
+                                            egui::Slider::new(&mut op, 1..=100)
+                                                .suffix("%")
+                                                .clamping(egui::SliderClamping::Always),
+                                        )
+                                        .changed()
+                                    {
+                                        st.opacity_pct = op as u8;
+                                        changed = true;
+                                    }
+                                });
+                                if ui
+                                    .checkbox(
+                                        &mut st.remove_white_bg,
+                                        if is_es {
+                                            "Eliminar fondo blanco primero"
+                                        } else {
+                                            "Remove white background first"
+                                        },
+                                    )
+                                    .changed()
+                                {
+                                    changed = true;
+                                }
+                                if st.remove_white_bg {
+                                    let mut thr = st.threshold as u32;
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new(if is_es {
+                                                "Umbral:"
+                                            } else {
+                                                "Threshold:"
+                                            })
+                                            .size(11.0)
+                                            .color(pal.on_surface_muted),
+                                        );
+                                        if ui
+                                            .add(
+                                                egui::Slider::new(&mut thr, 150..=255)
+                                                    .clamping(egui::SliderClamping::Always),
+                                            )
+                                            .changed()
+                                        {
+                                            st.threshold = thr as u8;
+                                            changed = true;
+                                        }
+                                    });
+                                }
+                            }
+                        }
+
+                        paint_divider(ui, pal);
+
+                        ui.horizontal(|ui| {
+                            if small_secondary_btn(
+                                ui,
+                                pal,
+                                if is_es { "Restaurar" } else { "Reset" },
+                                84.0,
+                                26.0,
+                            ) {
+                                clear_fx = true;
+                                close = true;
+                            }
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if small_accent_btn(
+                                    ui,
+                                    pal,
+                                    if is_es { "Listo" } else { "Done" },
+                                    72.0,
+                                    26.0,
+                                ) {
+                                    close = true;
+                                }
+                            });
+                        });
+                    });
+            });
+
+        // Cerrar al hacer clic fuera del popover
+        if !close
+            && ctx.input(|i| i.pointer.any_pressed())
+            && ctx
+                .pointer_interact_pos()
+                .is_some_and(|p| !area_resp.response.rect.contains(p))
+        {
+            close = true;
+        }
+
+        if clear_fx {
+            self.apply_non_destructive_image_fx(proj_id, &st.rel_path, None);
+            self.files_ui.fx_popover = None;
+        } else {
+            if changed {
+                let rule = st.to_rule();
+                self.apply_non_destructive_image_fx(proj_id, &st.rel_path, Some(rule));
+            }
+            if close {
+                self.files_ui.fx_popover = None;
+            } else {
+                self.files_ui.fx_popover = Some(st);
             }
         }
     }
@@ -842,6 +1389,17 @@ fn merge_contents_actions(
     if out.drop_external.is_some() {
         actions.drop_external = out.drop_external;
     }
+    if out.context_menu.is_some() {
+        actions.context_menu = out.context_menu;
+    }
+}
+
+fn is_processable_image(rel: &str) -> bool {
+    let ext = rel
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp")
 }
 
 fn is_text_editable_file(rel: &str) -> bool {
@@ -890,6 +1448,7 @@ fn build_folder_content_items(
     entries: &[ProjectFileEntry],
     active_file: &str,
     main_file: &str,
+    image_fx: &BTreeMap<String, ImageFxRule>,
 ) -> Vec<FolderContentItem> {
     entries
         .iter()
@@ -904,6 +1463,8 @@ fn build_folder_content_items(
             item.can_star = e.is_typst();
             if item.is_starred {
                 item.badge = Some("main".to_string());
+            } else if let Some(rule) = image_fx.get(&e.rel_path) {
+                item.badge = Some(rule.short_badge());
             }
             item
         })

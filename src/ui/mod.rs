@@ -9,7 +9,7 @@ use crate::compiler::{
     OutlineItem, TypstDiagnostic, TypstWorker, WorkerRequest, WorkerResponse,
 };
 use crate::config::AppConfig;
-use crate::models::{Account, AccountIndex, TemplateMeta};
+use crate::models::{Account, AccountIndex, ImageFxRule, TemplateMeta};
 use crate::storage::thumbs::ThumbnailCache;
 use crate::storage::WorkspaceStore;
 use crate::APP_TITLE;
@@ -17,7 +17,7 @@ use eframe::egui;
 use egui::{Margin, Rect, Stroke, TextureHandle, TextureOptions, Vec2};
 use pdf_webview::{PreviewWebViewHost, WebViewEvent};
 use projects_modal::ProjectsModalState;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 use studio_ui::{
@@ -354,6 +354,14 @@ impl TypstStudioApp {
         map
     }
 
+    pub(crate) fn current_project_image_fx(&self) -> BTreeMap<String, ImageFxRule> {
+        self.active_project_id
+            .as_deref()
+            .and_then(|pid| self.account_index.projects.iter().find(|p| p.id == pid))
+            .map(|p| p.image_fx.clone())
+            .unwrap_or_default()
+    }
+
     pub(crate) fn schedule_compile(&mut self, immediate: bool) {
         if self.active_project_id.is_none() {
             return;
@@ -516,6 +524,7 @@ impl TypstStudioApp {
         );
         let main_file = self.current_project_main_file();
         let overrides = self.current_compiler_overrides();
+        let image_fx = self.current_project_image_fx();
 
         let _ = self
             .compiler_worker
@@ -525,6 +534,7 @@ impl TypstStudioApp {
                 root_dir,
                 main_file,
                 overrides,
+                image_fx,
                 pixel_per_pt: 2.0,
                 need_raster_pages: !self.webview_available,
                 thumb_path,

@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -74,6 +75,68 @@ pub struct Folder {
     pub updated_unix: u64,
 }
 
+/// Efecto no destructivo aplicado en tiempo de compilación sobre una imagen del proyecto.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ImageFxRule {
+    /// Convierte fondo blanco/claro a alfa real equivalente a Multiply.
+    RemoveWhiteBg {
+        #[serde(default = "default_white_threshold")]
+        threshold: u8,
+        #[serde(default = "default_trim_transparent")]
+        trim: bool,
+    },
+    /// Hornea opacidad real en el canal alfa (0..=100 %) para marcas de agua.
+    Watermark {
+        #[serde(default = "default_watermark_opacity")]
+        opacity_pct: u8,
+        #[serde(default = "default_remove_white_watermark")]
+        remove_white_bg: bool,
+        #[serde(default = "default_white_threshold")]
+        threshold: u8,
+    },
+}
+
+fn default_white_threshold() -> u8 {
+    235
+}
+
+fn default_trim_transparent() -> bool {
+    true
+}
+
+fn default_watermark_opacity() -> u8 {
+    8
+}
+
+fn default_remove_white_watermark() -> bool {
+    true
+}
+
+impl ImageFxRule {
+    pub fn default_remove_white() -> Self {
+        Self::RemoveWhiteBg {
+            threshold: default_white_threshold(),
+            trim: default_trim_transparent(),
+        }
+    }
+
+    pub fn default_watermark() -> Self {
+        Self::Watermark {
+            opacity_pct: default_watermark_opacity(),
+            remove_white_bg: default_remove_white_watermark(),
+            threshold: 245,
+        }
+    }
+
+    pub fn short_badge(&self) -> String {
+        match self {
+            Self::RemoveWhiteBg { .. } => "fx".to_string(),
+            Self::Watermark { opacity_pct, .. } => format!("{opacity_pct}%"),
+        }
+    }
+}
+
 /// Metadatos de un proyecto Typst multifichero.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectMeta {
@@ -85,6 +148,8 @@ pub struct ProjectMeta {
     pub main_file: String,
     #[serde(default)]
     pub template_id: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub image_fx: BTreeMap<String, ImageFxRule>,
     pub created_unix: u64,
     pub updated_unix: u64,
 }

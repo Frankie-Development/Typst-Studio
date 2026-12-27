@@ -775,6 +775,7 @@ impl TypstStudioApp {
                 .project_files_dir(&self.active_account_id, &proj_id);
             let main_file = self.current_project_main_file();
             let overrides = self.current_compiler_overrides();
+            let image_fx = self.current_project_image_fx();
             self.exporting = true;
             let _ = self
                 .compiler_worker
@@ -783,6 +784,7 @@ impl TypstStudioApp {
                     root_dir,
                     main_file,
                     overrides,
+                    image_fx,
                     format,
                     output_path: path,
                     png_dpi: 300.0,

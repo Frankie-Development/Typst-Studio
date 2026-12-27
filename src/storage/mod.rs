@@ -5,10 +5,11 @@ pub mod versions;
 
 use crate::config::AppConfig;
 use crate::models::{
-    Account, AccountIndex, AccountKind, Folder, ProjectFileEntry, ProjectMeta, ProjectSort,
-    TemplateMeta,
+    Account, AccountIndex, AccountKind, Folder, ImageFxRule, ProjectFileEntry, ProjectMeta,
+    ProjectSort, TemplateMeta,
 };
 use anyhow::{anyhow, bail, Context, Result};
+use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -403,6 +404,7 @@ impl WorkspaceStore {
             folder_id,
             main_file: resolved_main,
             template_id: template_id.map(str::to_string),
+            image_fx: BTreeMap::new(),
             created_unix: now,
             updated_unix: now,
         };
@@ -484,6 +486,7 @@ impl WorkspaceStore {
             folder_id: orig.folder_id,
             main_file: orig.main_file,
             template_id: orig.template_id,
+            image_fx: orig.image_fx,
             created_unix: now,
             updated_unix: now,
         };
@@ -533,6 +536,71 @@ impl WorkspaceStore {
         proj.updated_unix = now_unix();
         self.save_account_index(account_id, &index)?;
         Ok(())
+    }
+
+    pub fn set_project_image_fx(
+        &self,
+        account_id: &str,
+        project_id: &str,
+        rel_path: &str,
+        rule: Option<ImageFxRule>,
+    ) -> Result<()> {
+        let norm = normalize_rel_path(rel_path)?;
+        let mut index = self.load_account_index(account_id);
+        let proj = index
+            .projects
+            .iter_mut()
+            .find(|p| p.id == project_id)
+            .ok_or_else(|| anyhow!("Proyecto no encontrado."))?;
+        match rule {
+            Some(r) => {
+                proj.image_fx.insert(norm, r);
+            }
+            None => {
+                proj.image_fx.remove(&norm);
+            }
+        }
+        proj.updated_unix = now_unix();
+        self.save_account_index(account_id, &index)?;
+        Ok(())
+    }
+
+    fn remap_project_image_fx_prefix(
+        &self,
+        account_id: &str,
+        project_id: &str,
+        old_rel: &str,
+        new_rel: Option<&str>,
+    ) {
+        let mut index = self.load_account_index(account_id);
+        let Some(proj) = index.projects.iter_mut().find(|p| p.id == project_id) else {
+            return;
+        };
+        if proj.image_fx.is_empty() {
+            return;
+        }
+        let prefix = format!("{old_rel}/");
+        let mut changed = false;
+        let mut next = BTreeMap::new();
+        for (k, v) in std::mem::take(&mut proj.image_fx) {
+            if k == old_rel {
+                changed = true;
+                if let Some(nr) = new_rel {
+                    next.insert(nr.to_string(), v);
+                }
+            } else if let Some(rest) = k.strip_prefix(&prefix) {
+                changed = true;
+                if let Some(nr) = new_rel {
+                    next.insert(format!("{nr}/{rest}"), v);
+                }
+            } else {
+                next.insert(k, v);
+            }
+        }
+        proj.image_fx = next;
+        if changed {
+            let _ = self.save_account_index(account_id, &index);
+        }
     }
 
     pub fn sort_projects(projects: &mut [ProjectMeta], sort: ProjectSort) {
@@ -808,6 +876,7 @@ impl WorkspaceStore {
             folder_id,
             main_file,
             template_id: None,
+            image_fx: BTreeMap::new(),
             created_unix: now,
             updated_unix: now,
         };
@@ -855,6 +924,7 @@ impl WorkspaceStore {
             folder_id,
             main_file,
             template_id: None,
+            image_fx: BTreeMap::new(),
             created_unix: now,
             updated_unix: now,
         };
@@ -886,6 +956,7 @@ impl WorkspaceStore {
             bail!("Ya existe un archivo o carpeta con ese nombre.");
         }
         std::fs::rename(src, dst)?;
+        self.remap_project_image_fx_prefix(account_id, project_id, &norm_old, Some(&new_rel));
         let _ = self.touch_project(account_id, project_id);
         Ok(new_rel)
     }
@@ -942,6 +1013,7 @@ impl WorkspaceStore {
             std::fs::create_dir_all(parent)?;
         }
         std::fs::rename(src, dst)?;
+        self.remap_project_image_fx_prefix(account_id, project_id, &norm_src, Some(&new_rel));
         let _ = self.touch_project(account_id, project_id);
         Ok(new_rel)
     }
@@ -958,6 +1030,9 @@ impl WorkspaceStore {
             std::fs::remove_dir_all(target)?;
         } else if target.is_file() {
             std::fs::remove_file(target)?;
+        }
+        if let Ok(norm) = normalize_rel_path(rel_path) {
+            self.remap_project_image_fx_prefix(account_id, project_id, &norm, None);
         }
         let _ = self.touch_project(account_id, project_id);
         Ok(())

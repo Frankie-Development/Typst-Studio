@@ -1,7 +1,9 @@
+pub mod image_fx;
 pub mod python_runner;
 pub mod world;
 
-use std::collections::HashMap;
+use crate::models::ImageFxRule;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
@@ -58,6 +60,7 @@ pub enum WorkerRequest {
         root_dir: PathBuf,
         main_file: String,
         overrides: HashMap<String, String>,
+        image_fx: BTreeMap<String, ImageFxRule>,
         pixel_per_pt: f32,
         need_raster_pages: bool,
         thumb_path: Option<PathBuf>,
@@ -66,6 +69,7 @@ pub enum WorkerRequest {
         root_dir: PathBuf,
         main_file: String,
         overrides: HashMap<String, String>,
+        image_fx: BTreeMap<String, ImageFxRule>,
         format: ExportFormat,
         output_path: PathBuf,
         png_dpi: f32,
@@ -157,12 +161,19 @@ fn handle_request(
             root_dir,
             main_file,
             overrides,
+            image_fx,
             pixel_per_pt,
             need_raster_pages,
             thumb_path,
         } => {
             let started = std::time::Instant::now();
-            let world = match StudioWorld::new(Arc::clone(env), root_dir, &main_file, overrides) {
+            let world = match StudioWorld::new(
+                Arc::clone(env),
+                root_dir,
+                &main_file,
+                overrides,
+                image_fx,
+            ) {
                 Ok(w) => w,
                 Err(msg) => {
                     let _ = res_tx.send(WorkerResponse::CompileFailed {
@@ -256,11 +267,21 @@ fn handle_request(
             root_dir,
             main_file,
             overrides,
+            image_fx,
             format,
             output_path,
             png_dpi,
         } => {
-            let result = run_export(env, root_dir, &main_file, overrides, format, &output_path, png_dpi);
+            let result = run_export(
+                env,
+                root_dir,
+                &main_file,
+                overrides,
+                image_fx,
+                format,
+                &output_path,
+                png_dpi,
+            );
             let (ok, message) = match result {
                 Ok(msg) => (true, msg),
                 Err(err) => (false, err),
@@ -271,16 +292,18 @@ fn handle_request(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_export(
     env: &Arc<SharedCompilerEnv>,
     root_dir: PathBuf,
     main_file: &str,
     overrides: HashMap<String, String>,
+    image_fx: BTreeMap<String, ImageFxRule>,
     format: ExportFormat,
     output_path: &Path,
     png_dpi: f32,
 ) -> Result<String, String> {
-    let world = StudioWorld::new(Arc::clone(env), root_dir, main_file, overrides)?;
+    let world = StudioWorld::new(Arc::clone(env), root_dir, main_file, overrides, image_fx)?;
     let warned = typst::compile::<PagedDocument>(&world);
     let doc = warned.output.map_err(|errs| {
         errs.first()
@@ -490,6 +513,7 @@ mod tests {
         Arc::new(SharedCompilerEnv {
             library: typst::utils::LazyHash::new(<typst::Library as typst::LibraryExt>::default()),
             fonts,
+            image_fx_cache: image_fx::ImageFxCache::default(),
         })
     }
 
@@ -530,6 +554,7 @@ mod tests {
             tmp.clone(),
             "main.typ",
             overrides.clone(),
+            BTreeMap::new(),
             ExportFormat::Pdf,
             &pdf_out,
             144.0,
@@ -543,6 +568,7 @@ mod tests {
             tmp.clone(),
             "main.typ",
             overrides.clone(),
+            BTreeMap::new(),
             ExportFormat::Png,
             &png_out,
             144.0,
@@ -556,6 +582,7 @@ mod tests {
             tmp.clone(),
             "main.typ",
             overrides,
+            BTreeMap::new(),
             ExportFormat::Svg,
             &svg_out,
             144.0,
@@ -567,7 +594,8 @@ mod tests {
         // Verificar extracción de diagnóstico con archivo y línea en error de compilación
         let mut bad_overrides = HashMap::new();
         bad_overrides.insert("main.typ".to_string(), "= Ok\n#funcion_inexistente()\n".to_string());
-        let world = StudioWorld::new(env, tmp.clone(), "main.typ", bad_overrides).expect("world");
+        let world = StudioWorld::new(env, tmp.clone(), "main.typ", bad_overrides, BTreeMap::new())
+            .expect("world");
         let warned = typst::compile::<PagedDocument>(&world);
         let errs = warned.output.expect_err("expected compile error");
         let diag = convert_diagnostic(&world, &errs[0]);

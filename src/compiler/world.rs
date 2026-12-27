@@ -1,4 +1,6 @@
-use std::collections::HashMap;
+use super::image_fx::ImageFxCache;
+use crate::models::ImageFxRule;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -11,11 +13,13 @@ use typst_kit::datetime::Time;
 use typst_kit::fonts::FontStore;
 use typst_syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
 
-/// Recursos compartidos entre compilaciones (fuentes del sistema + embebidas y librería estándar).
+/// Recursos compartidos entre compilaciones (fuentes del sistema + embebidas, librería estándar
+/// y caché de imágenes procesadas de forma no destructiva).
 /// Se construye una sola vez dentro del hilo `TypstWorker` para no bloquear la UI al iniciar.
 pub struct SharedCompilerEnv {
     pub library: LazyHash<Library>,
     pub fonts: FontStore,
+    pub image_fx_cache: ImageFxCache,
 }
 
 impl SharedCompilerEnv {
@@ -26,19 +30,22 @@ impl SharedCompilerEnv {
         Self {
             library: LazyHash::new(Library::default()),
             fonts,
+            image_fx_cache: ImageFxCache::default(),
         }
     }
 }
 
 /// Implementación de `typst::World` para un proyecto local multifichero de Typst Studio.
 /// Soporta buffers en memoria (`overrides`) para vista previa en tiempo real sin obligar
-/// a escribir a disco en cada pulsación de tecla.
+/// a escribir a disco en cada pulsación de tecla, y efectos no destructivos por archivo (`image_fx`).
 pub struct StudioWorld {
     env: Arc<SharedCompilerEnv>,
     root_dir: PathBuf,
     main_id: FileId,
     /// Mapa de ruta normalizada (ej. "main.typ" o "secciones/intro.typ") -> texto en memoria.
     overrides: HashMap<String, String>,
+    /// Reglas no destructivas por archivo de imagen (`rel_path -> ImageFxRule`).
+    image_fx: BTreeMap<String, ImageFxRule>,
     time: Time,
 }
 
@@ -48,6 +55,7 @@ impl StudioWorld {
         root_dir: PathBuf,
         main_rel_path: &str,
         overrides: HashMap<String, String>,
+        image_fx: BTreeMap<String, ImageFxRule>,
     ) -> Result<Self, String> {
         let clean_main = normalize_vpath(main_rel_path);
         let vpath = VirtualPath::new(&clean_main)
@@ -59,11 +67,17 @@ impl StudioWorld {
             norm_overrides.insert(normalize_vpath(&k), v);
         }
 
+        let mut norm_fx = BTreeMap::new();
+        for (k, v) in image_fx {
+            norm_fx.insert(normalize_vpath(&k), v);
+        }
+
         Ok(Self {
             env,
             root_dir,
             main_id,
             overrides: norm_overrides,
+            image_fx: norm_fx,
             time: Time::system(),
         })
     }
@@ -118,6 +132,17 @@ impl World for StudioWorld {
                     .vpath()
                     .realize(&self.root_dir)
                     .map_err(|_| FileError::AccessDenied)?;
+                let key = id
+                    .vpath()
+                    .get_with_slash()
+                    .trim_start_matches('/');
+                if let Some(rule) = self.image_fx.get(key) {
+                    return self
+                        .env
+                        .image_fx_cache
+                        .get_or_process(&path, rule)
+                        .map_err(|e| FileError::Other(Some(e.to_string().into())));
+                }
                 let data = std::fs::read(&path).map_err(|e| FileError::from_io(e, &path))?;
                 Ok(Bytes::new(data))
             }
