@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 pub mod thumbs;
+pub mod versions;
 
 use crate::config::AppConfig;
 use crate::models::{

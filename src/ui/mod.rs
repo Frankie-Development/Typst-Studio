@@ -27,17 +27,19 @@ use studio_ui::{
 };
 use tabs::workspace::files::ProjectFilesUiState;
 use tabs::workspace::issues::IssuesFilter;
+use tabs::workspace::versions::VersionsUiState;
 
 const COMPILE_DEBOUNCE_MS: u64 = 180;
 const AUTOSAVE_DEBOUNCE_MS: u64 = 900;
 
-/// Los 4 modos exclusivos del sidebar lateral (panel izquierdo intercambiable).
+/// Los 5 modos exclusivos del sidebar lateral (panel izquierdo intercambiable).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum WorkspaceMode {
     Editor,
     Files,
     Outline,
     Issues,
+    Versions,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -92,6 +94,7 @@ pub struct TypstStudioApp {
     pub(crate) projects_modal: ProjectsModalState,
     pub(crate) files_ui: ProjectFilesUiState,
     pub(crate) issues_filter: IssuesFilter,
+    pub(crate) versions_ui: VersionsUiState,
     pub(crate) pending_jump_line: Option<(usize, usize)>,
     pub(crate) code_undo: CodeUndoHistory,
     pub(crate) toast: ToastState,
@@ -209,6 +212,7 @@ impl TypstStudioApp {
             projects_modal: ProjectsModalState::default(),
             files_ui: ProjectFilesUiState::default(),
             issues_filter: IssuesFilter::All,
+            versions_ui: VersionsUiState::default(),
             pending_jump_line: None,
             code_undo,
             toast: ToastState::default(),
@@ -263,6 +267,8 @@ impl TypstStudioApp {
             self.active_file_dirty = false;
             self.last_edit_at = None;
             self.files_ui.reset_for_project();
+            self.versions_ui.reset_for_project();
+            self.ensure_versions_refreshed();
             self.pending_jump_line = None;
             self.preview_svgs.clear();
             self.preview_svg_seq = self.preview_svg_seq.wrapping_add(1);
@@ -365,6 +371,7 @@ impl TypstStudioApp {
             Ok(()) => {
                 self.active_file_dirty = false;
                 self.last_edit_at = None;
+                self.versions_ui.invalidate();
                 if show_toast {
                     self.toast.show(
                         format!("Guardado: {}", self.active_file_name),

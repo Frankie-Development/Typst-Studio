@@ -276,6 +276,7 @@ impl TypstStudioApp {
                                                 .expanded_ids
                                                 .insert(self.files_ui.current_dir.clone());
                                         }
+                                        self.versions_ui.invalidate();
                                         self.schedule_compile(false);
                                     }
                                     Err(e) => self.toast.show(e.to_string(), ToastKind::Error),
@@ -347,6 +348,7 @@ impl TypstStudioApp {
                                         self.reload_workspace_data();
                                     }
                                     self.files_ui.rename_target = None;
+                                    self.versions_ui.invalidate();
                                     self.schedule_compile(false);
                                 }
                                 Err(e) => self.toast.show(e.to_string(), ToastKind::Error),
@@ -640,6 +642,7 @@ impl TypstStudioApp {
                                 .expanded_ids
                                 .insert(dest_dir.clone());
                         }
+                        self.versions_ui.invalidate();
                         self.schedule_compile(false);
                         self.toast.show(
                             if is_es {
@@ -674,6 +677,7 @@ impl TypstStudioApp {
                 if !dest_dir.is_empty() {
                     self.files_ui.tree_state.expanded_ids.insert(dest_dir);
                 }
+                self.versions_ui.invalidate();
                 self.schedule_compile(false);
                 self.toast.show(
                     if is_es {
@@ -752,6 +756,7 @@ impl TypstStudioApp {
                         {
                             self.files_ui.current_dir.clear();
                         }
+                        self.versions_ui.invalidate();
                         self.schedule_compile(false);
                         self.toast.show(
                             if is_es {
@@ -794,6 +799,7 @@ impl TypstStudioApp {
                 }
             }
             if imported > 0 {
+                self.versions_ui.invalidate();
                 self.schedule_compile(false);
                 self.toast.show(
                     if is_es {

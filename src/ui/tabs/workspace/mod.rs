@@ -4,6 +4,7 @@ pub(crate) mod issues;
 mod outline;
 mod preview;
 mod typst_highlight;
+pub(crate) mod versions;
 
 use super::super::{TypstStudioApp, WorkspaceMode};
 use eframe::egui;
@@ -65,6 +66,7 @@ impl TypstStudioApp {
                 WorkspaceMode::Files => self.render_files_mode(ui, pal),
                 WorkspaceMode::Outline => self.render_outline_mode(ui, pal),
                 WorkspaceMode::Issues => self.render_issues_mode(ui, pal),
+                WorkspaceMode::Versions => self.render_versions_mode(ui, pal),
             }
         });
     }

@@ -102,7 +102,15 @@ impl TypstStudioApp {
             None
         };
 
-        // Sidebar restringido exclusivamente a los 4 botones del workspace
+        let versions_dot = if self.active_project_id.is_some()
+            && (self.active_file_dirty || self.versions_ui.status.has_changes())
+        {
+            Some(pal.accent)
+        } else {
+            None
+        };
+
+        // Sidebar restringido exclusivamente a los 5 botones del workspace
         let items = [
             SidebarItem::lucide(WorkspaceMode::Editor, Icon::Code, "Editor", None),
             SidebarItem::lucide(
@@ -127,6 +135,12 @@ impl TypstStudioApp {
                 },
                 issue_dot,
             ),
+            SidebarItem::lucide(
+                WorkspaceMode::Versions,
+                Icon::GitBranch,
+                if is_es { "Versiones" } else { "Versions" },
+                versions_dot,
+            ),
         ];
 
         if let Some(mode) = render_sidebar_overlay(
@@ -138,6 +152,9 @@ impl TypstStudioApp {
             &items,
             self.active_mode,
         ) {
+            if mode == WorkspaceMode::Versions && self.active_mode != WorkspaceMode::Versions {
+                self.versions_ui.invalidate();
+            }
             self.active_mode = mode;
         }
     }
