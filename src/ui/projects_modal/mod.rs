@@ -1,4 +1,4 @@
-use crate::models::{AccountKind, Folder, ProjectMeta, ProjectSort, TemplateMeta};
+use crate::models::{AccountKind, Folder, ProjectMeta, ProjectSort};
 use crate::storage::{now_unix, WorkspaceStore};
 use crate::ui::TypstStudioApp;
 use eframe::egui;
@@ -45,10 +45,12 @@ pub(crate) struct ProjectsModalState {
     pub show_create_view: bool,
     pub swipe_t: f32,
 
-    // Formulario de nuevo proyecto (Vista 2)
+    // Formulario de nuevo proyecto (Vista 2 - exclusivo de plantillas)
     pub new_project_name: String,
     pub new_project_main_file: String,
     pub selected_template_id: Option<String>,
+    /// Modal secundario de inspección de una plantilla (vista previa ampliada + metadatos).
+    pub preview_template_id: Option<String>,
 
     // Creación rápida de usuario / team en el sidebar
     pub creating_account_kind: Option<AccountKind>,
@@ -78,6 +80,7 @@ impl Default for ProjectsModalState {
             new_project_name: String::new(),
             new_project_main_file: "main.typ".to_string(),
             selected_template_id: None,
+            preview_template_id: None,
             creating_account_kind: None,
             new_account_name: String::new(),
             new_account_color: ACCOUNT_SWATCHES[0].to_string(),
@@ -97,10 +100,12 @@ impl ProjectsModalState {
         self.new_project_name.clear();
         self.new_project_main_file = "main.typ".to_string();
         self.selected_template_id = template_id;
+        self.preview_template_id = None;
     }
 
     pub fn back_to_list(&mut self) {
         self.show_create_view = false;
+        self.preview_template_id = None;
     }
 }
 
@@ -131,7 +136,9 @@ impl TypstStudioApp {
 
         let screen = ctx.content_rect();
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            if self.projects_modal.show_create_view {
+            if self.projects_modal.preview_template_id.is_some() {
+                self.projects_modal.preview_template_id = None;
+            } else if self.projects_modal.show_create_view {
                 self.projects_modal.back_to_list();
             } else if self.projects_modal.creating_account_kind.is_some() {
                 self.projects_modal.creating_account_kind = None;
@@ -310,7 +317,12 @@ impl TypstStudioApp {
                 }
             }
 
+        if self.render_template_preview_modal(ctx, pal) {
+            close_modal = true;
+        }
+
         if close_modal {
+            self.projects_modal.preview_template_id = None;
             self.projects_modal_open = false;
         }
     }
@@ -635,7 +647,7 @@ impl TypstStudioApp {
                     .layout(Layout::top_down(Align::Min)),
             );
             v2_ui.set_clip_rect(ui.clip_rect().intersect(container_rect));
-            if self.render_create_project_view(&mut v2_ui, pal, w, h) {
+            if self.render_create_project_view(&mut v2_ui, ctx, pal, w, h) {
                 close_modal = true;
             }
         }
@@ -714,7 +726,39 @@ impl TypstStudioApp {
                         },
                         168.0,
                     ) {
-                        self.projects_modal.open_create_view(None);
+                        let base_name = if is_es {
+                            "Nuevo documento"
+                        } else {
+                            "Untitled document"
+                        };
+                        let name = next_available_project_name(
+                            &self.account_index.projects,
+                            self.projects_modal.current_folder_id.as_deref(),
+                            base_name,
+                        );
+                        match self.store.create_project(
+                            &self.active_account_id,
+                            &name,
+                            self.projects_modal.current_folder_id.clone(),
+                            None,
+                            None,
+                        ) {
+                            Ok(proj) => {
+                                self.reload_workspace_data();
+                                self.open_project(&proj.id);
+                                self.projects_modal.back_to_list();
+                                self.toast.show(
+                                    if is_es {
+                                        format!("Proyecto creado: {}", proj.name)
+                                    } else {
+                                        format!("Project created: {}", proj.name)
+                                    },
+                                    ToastKind::Success,
+                                );
+                                close_modal = true;
+                            }
+                            Err(e) => self.toast.show(e.to_string(), ToastKind::Error),
+                        }
                     }
 
                     let first_tpl = self.templates.first().map(|t| t.id.clone());
@@ -734,6 +778,7 @@ impl TypstStudioApp {
                         },
                         182.0,
                     ) {
+                        self.queue_missing_template_thumbs();
                         self.projects_modal.open_create_view(first_tpl);
                     }
 
@@ -1135,14 +1180,14 @@ impl TypstStudioApp {
                                         let thumb_path = self
                                             .store
                                             .project_thumb_path(&self.active_account_id, &proj.id);
-                                        let tex_id = self
+                                        let thumb_info = self
                                             .thumb_cache
                                             .get_or_load(ctx, &proj.id, &thumb_path)
-                                            .map(|t| t.id());
+                                            .map(|t| (t.id(), t.resolution_vec2()));
                                         let is_active = self.active_project_id.as_deref()
                                             == Some(proj.id.as_str());
                                         let (clicked, right_click) = render_project_card(
-                                            ui, pal, proj, tex_id, is_active, card_w, card_h,
+                                            ui, pal, proj, thumb_info, is_active, card_w, card_h,
                                         );
                                         if clicked {
                                             open_project_id = Some(proj.id.clone());
@@ -1211,6 +1256,7 @@ impl TypstStudioApp {
     fn render_create_project_view(
         &mut self,
         ui: &mut egui::Ui,
+        ctx: &egui::Context,
         pal: &ThemePalette,
         w: f32,
         h: f32,
@@ -1240,9 +1286,9 @@ impl TypstStudioApp {
                     }
                     ui.label(
                         RichText::new(if is_es {
-                            "Configurar nuevo proyecto"
+                            "Crear desde plantilla"
                         } else {
-                            "Configure new project"
+                            "Create from template"
                         })
                         .font(semibold(14.5))
                         .color(pal.on_surface),
@@ -1368,6 +1414,7 @@ impl TypstStudioApp {
                                         self.projects_modal.selected_template_id =
                                             Some(tpl.id.clone());
                                         self.reload_workspace_data();
+                                        self.queue_missing_template_thumbs();
                                         self.toast.show(
                                             format!("Plantilla agregada: {}", tpl.name),
                                             ToastKind::Success,
@@ -1409,6 +1456,7 @@ impl TypstStudioApp {
                                         self.projects_modal.selected_template_id =
                                             Some(tpl.id.clone());
                                         self.reload_workspace_data();
+                                        self.queue_missing_template_thumbs();
                                         self.toast.show(
                                             format!("Plantilla agregada: {}", tpl.name),
                                             ToastKind::Success,
@@ -1420,92 +1468,104 @@ impl TypstStudioApp {
                     });
                 });
 
-                // Galería de plantillas (Vacío + Plantillas locales)
-                let gallery_h = (ui.available_height() - 52.0).max(160.0);
+                // Galería de plantillas (exclusivo de plantillas, con pie anclado abajo)
+                let footer_reserve = 52.0;
+                let gallery_h = (ui.available_height() - footer_reserve).max(120.0);
                 let mut delete_tpl_id: Option<String> = None;
                 let templates_snapshot = self.templates.clone();
 
-                ScrollArea::vertical()
-                    .id_salt("projects_modal_templates_scroll")
-                    .max_height(gallery_h)
-                    .show(ui, |ui| {
-                        let inner_w = ui.available_width();
-                        let gap = 10.0;
-                        let cols = if inner_w >= 540.0 { 3 } else { 2 };
-                        let card_w = ((inner_w - gap * (cols as f32 - 1.0)) / cols as f32)
-                            .floor()
-                            .max(160.0);
+                // Asegurar que haya una plantilla seleccionada si existe alguna
+                if self.projects_modal.selected_template_id.is_none()
+                    && let Some(first) = templates_snapshot.first()
+                {
+                    self.projects_modal.selected_template_id = Some(first.id.clone());
+                }
 
-                        // Construimos lista de tarjetas: primero "Proyecto vacío", luego las plantillas
-                        let mut cards: Vec<Option<&TemplateMeta>> = Vec::with_capacity(1 + templates_snapshot.len());
-                        cards.push(None);
-                        for tpl in &templates_snapshot {
-                            cards.push(Some(tpl));
-                        }
+                ui.allocate_ui_with_layout(
+                    Vec2::new(ui.available_width(), gallery_h),
+                    Layout::top_down(Align::Min),
+                    |ui| {
+                        ScrollArea::vertical()
+                            .id_salt("projects_modal_templates_scroll")
+                            .auto_shrink([false, false])
+                            .max_height(gallery_h)
+                            .show(ui, |ui| {
+                                let inner_w = (ui.available_width() - 4.0).max(180.0);
+                                let gap = 10.0;
+                                let cols = if inner_w >= 540.0 { 3 } else { 2 };
+                                let card_w = ((inner_w - gap * (cols as f32 - 1.0)) / cols as f32)
+                                    .floor()
+                                    .max(160.0);
 
-                        for row in cards.chunks(cols) {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = gap;
-                                for item in row {
-                                    match item {
-                                        None => {
-                                            let selected =
-                                                self.projects_modal.selected_template_id.is_none();
-                                            if render_template_option_card(
-                                                ui,
-                                                pal,
-                                                Icon::FilePlus,
-                                                if is_es {
-                                                    "Proyecto vacío"
-                                                } else {
-                                                    "Empty project"
-                                                },
-                                                if is_es {
-                                                    "Documento en blanco listo para escribir desde cero."
-                                                } else {
-                                                    "Blank document ready to write from scratch."
-                                                },
-                                                if is_es { "Base" } else { "Blank" },
-                                                selected,
-                                                false,
-                                                card_w,
-                                            )
-                                            .0
-                                            {
-                                                self.projects_modal.selected_template_id = None;
-                                            }
-                                        }
-                                        Some(tpl) => {
+                                if templates_snapshot.is_empty() {
+                                    ui.add_space(32.0);
+                                    ui.vertical_centered(|ui| {
+                                        ui.label(
+                                            RichText::new(if is_es {
+                                                "Aún no hay plantillas disponibles"
+                                            } else {
+                                                "No templates available yet"
+                                            })
+                                            .font(semibold(13.0))
+                                            .color(pal.on_surface),
+                                        );
+                                        ui.add_space(4.0);
+                                        ui.label(
+                                            RichText::new(if is_es {
+                                                "Sube un archivo .typ o una carpeta para agregar tu primera plantilla."
+                                            } else {
+                                                "Upload a .typ file or folder to add your first template."
+                                            })
+                                            .size(11.5)
+                                            .color(pal.on_surface_muted),
+                                        );
+                                    });
+                                    return;
+                                }
+
+                                for row in templates_snapshot.chunks(cols) {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = gap;
+                                        for tpl in row {
                                             let selected = self
                                                 .projects_modal
                                                 .selected_template_id
                                                 .as_deref()
                                                 == Some(tpl.id.as_str());
+                                            let thumb_path = self.store.template_thumb_path(&tpl.id);
+                                            let thumb_key = format!("tpl_{}", tpl.id);
+                                            let thumb_info = self
+                                                .thumb_cache
+                                                .get_or_load(ctx, &thumb_key, &thumb_path)
+                                                .map(|t| (t.id(), t.resolution_vec2()));
                                             let (clicked, del) = render_template_option_card(
                                                 ui,
                                                 pal,
-                                                Icon::FileCode,
                                                 &tpl.name,
                                                 &tpl.description,
                                                 &tpl.category,
+                                                thumb_info,
                                                 selected,
                                                 !tpl.is_builtin,
                                                 card_w,
+                                                is_es,
                                             );
                                             if clicked {
                                                 self.projects_modal.selected_template_id =
+                                                    Some(tpl.id.clone());
+                                                self.projects_modal.preview_template_id =
                                                     Some(tpl.id.clone());
                                             }
                                             if del {
                                                 delete_tpl_id = Some(tpl.id.clone());
                                             }
                                         }
-                                    }
+                                    });
+                                    ui.add_space(gap);
                                 }
                             });
-                            ui.add_space(gap);
-                        }
-                    });
+                    },
+                );
 
                 if let Some(tid) = delete_tpl_id {
                     match self.store.delete_template(&tid) {
@@ -1515,6 +1575,11 @@ impl TypstStudioApp {
                             {
                                 self.projects_modal.selected_template_id = None;
                             }
+                            if self.projects_modal.preview_template_id.as_deref()
+                                == Some(tid.as_str())
+                            {
+                                self.projects_modal.preview_template_id = None;
+                            }
                             self.reload_workspace_data();
                         }
                         Err(e) => self.toast.show(e.to_string(), ToastKind::Error),
@@ -1523,7 +1588,7 @@ impl TypstStudioApp {
 
                 paint_divider(ui, pal);
 
-                // Footer: Cancelar + Crear proyecto
+                // Footer anclado al fondo: Carpeta + Cancelar + Crear proyecto
                 ui.horizontal(|ui| {
                     let folder_lbl = self
                         .projects_modal
@@ -1608,6 +1673,296 @@ impl TypstStudioApp {
             });
 
         close_modal
+    }
+
+    fn render_template_preview_modal(&mut self, ctx: &egui::Context, pal: &ThemePalette) -> bool {
+        let Some(tpl_id) = self.projects_modal.preview_template_id.clone() else {
+            return false;
+        };
+        let Some(tpl) = self.templates.iter().find(|t| t.id == tpl_id).cloned() else {
+            self.projects_modal.preview_template_id = None;
+            return false;
+        };
+
+        let is_es = self.config.lang == StudioLang::Es;
+        let screen = ctx.content_rect();
+        let mut close_preview = false;
+        let mut create_from_preview = false;
+
+        // Backdrop secundario encima del modal de Espacios
+        egui::Area::new(Id::unique("typst_template_preview_backdrop"))
+            .order(egui::Order::Tooltip)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+                ui.painter()
+                    .rect_filled(r, CornerRadius::ZERO, Color32::from_black_alpha(135));
+                if resp.clicked() {
+                    close_preview = true;
+                }
+            });
+
+        let modal_w = (screen.width() - 96.0).clamp(520.0, 760.0);
+        let modal_h = (screen.height() - 96.0).clamp(400.0, 580.0);
+        let modal_pos = Pos2::new(
+            (screen.center().x - modal_w * 0.5).round(),
+            (screen.center().y - modal_h * 0.5).round(),
+        );
+
+        let thumb_path = self.store.template_thumb_path(&tpl.id);
+        let thumb_key = format!("tpl_{}", tpl.id);
+        let thumb_info = self
+            .thumb_cache
+            .get_or_load(ctx, &thumb_key, &thumb_path)
+            .map(|t| (t.id(), t.resolution_vec2()));
+
+        egui::Area::new(Id::unique("typst_template_preview_card"))
+            .order(egui::Order::Tooltip)
+            .fixed_pos(modal_pos)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(pal.surface_card)
+                    .stroke(Stroke::new(1.0, pal.accent_border))
+                    .corner_radius(CornerRadius::same(12))
+                    .inner_margin(Margin::same(16))
+                    .shadow(egui::Shadow {
+                        offset: [0, 14],
+                        blur: 36,
+                        spread: 0,
+                        color: Color32::from_black_alpha(if pal.is_dark { 170 } else { 65 }),
+                    })
+                    .show(ui, |ui| {
+                        let iw = modal_w - 32.0;
+                        let ih = modal_h - 32.0;
+                        ui.set_min_size(Vec2::new(iw, ih));
+                        ui.set_max_size(Vec2::new(iw, ih));
+                        ui.spacing_mut().item_spacing.y = 10.0;
+
+                        // Cabecera
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(&tpl.name)
+                                    .font(semibold(15.0))
+                                    .color(pal.on_surface),
+                            );
+                            paint_badge(
+                                ui,
+                                &tpl.category,
+                                pal.accent_on_soft,
+                                pal.accent_soft,
+                                pal.accent_border,
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if icon_btn(
+                                    ui,
+                                    pal,
+                                    Icon::X,
+                                    if is_es { "Cerrar" } else { "Close" },
+                                    false,
+                                )
+                                .clicked()
+                                {
+                                    close_preview = true;
+                                }
+                            });
+                        });
+
+                        paint_divider(ui, pal);
+
+                        // Cuerpo: vista previa grande a la izquierda + información a la derecha
+                        let footer_h = 46.0;
+                        let body_h = (ui.available_height() - footer_h).max(180.0);
+                        let preview_w = (iw * 0.56).floor().max(220.0);
+                        let info_w = (iw - preview_w - 14.0).max(160.0);
+
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(iw, body_h),
+                            Layout::left_to_right(Align::Min),
+                            |ui| {
+                                ui.spacing_mut().item_spacing.x = 14.0;
+
+                                // Contenedor de vista previa con proporción real (`contain`)
+                                let (pr, _) = ui.allocate_exact_size(
+                                    Vec2::new(preview_w, body_h),
+                                    Sense::hover(),
+                                );
+                                ui.painter().rect(
+                                    pr,
+                                    CornerRadius::same(10),
+                                    pal.surface,
+                                    Stroke::new(1.0, pal.outline),
+                                    StrokeKind::Inside,
+                                );
+                                if let Some((tex, sz)) = thumb_info {
+                                    paint_contained_page_thumb(ui.painter(), pr.shrink(12.0), tex, sz, pal);
+                                } else {
+                                    ui.painter().text(
+                                        pr.center(),
+                                        egui::Align2::CENTER_CENTER,
+                                        if is_es {
+                                            "Generando vista previa..."
+                                        } else {
+                                            "Rendering preview..."
+                                        },
+                                        FontId::proportional(12.0),
+                                        pal.on_surface_muted,
+                                    );
+                                }
+
+                                // Columna de metadatos
+                                ui.allocate_ui_with_layout(
+                                    Vec2::new(info_w, body_h),
+                                    Layout::top_down(Align::Min),
+                                    |ui| {
+                                        ui.spacing_mut().item_spacing.y = 8.0;
+                                        ui.label(
+                                            RichText::new(if is_es {
+                                                "Descripción"
+                                            } else {
+                                                "Description"
+                                            })
+                                            .font(semibold(12.0))
+                                            .color(pal.on_surface),
+                                        );
+                                        ui.label(
+                                            RichText::new(if tpl.description.trim().is_empty() {
+                                                if is_es {
+                                                    "Sin descripción."
+                                                } else {
+                                                    "No description."
+                                                }
+                                            } else {
+                                                tpl.description.as_str()
+                                            })
+                                            .size(12.0)
+                                            .color(pal.on_surface_muted),
+                                        );
+
+                                        ui.add_space(6.0);
+                                        ui.label(
+                                            RichText::new(if is_es {
+                                                "Archivo principal"
+                                            } else {
+                                                "Main file"
+                                            })
+                                            .font(semibold(12.0))
+                                            .color(pal.on_surface),
+                                        );
+                                        ui.label(
+                                            RichText::new(&tpl.main_file)
+                                                .font(FontId::monospace(11.5))
+                                                .color(pal.accent_on_soft),
+                                        );
+
+                                        ui.add_space(6.0);
+                                        ui.label(
+                                            RichText::new(if is_es {
+                                                "Origen"
+                                            } else {
+                                                "Source"
+                                            })
+                                            .font(semibold(12.0))
+                                            .color(pal.on_surface),
+                                        );
+                                        ui.label(
+                                            RichText::new(if tpl.is_builtin {
+                                                if is_es {
+                                                    "Integrada en Typst Studio"
+                                                } else {
+                                                    "Built into Typst Studio"
+                                                }
+                                            } else if is_es {
+                                                "Plantilla personalizada local"
+                                            } else {
+                                                "Local custom template"
+                                            })
+                                            .size(11.5)
+                                            .color(pal.on_surface_muted),
+                                        );
+                                    },
+                                );
+                            },
+                        );
+
+                        paint_divider(ui, pal);
+
+                        // Footer anclado abajo
+                        ui.horizontal(|ui| {
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                if small_accent_icon_btn(
+                                    ui,
+                                    pal,
+                                    Icon::Plus,
+                                    if is_es {
+                                        "Usar esta plantilla"
+                                    } else {
+                                        "Use this template"
+                                    },
+                                    150.0,
+                                    30.0,
+                                ) {
+                                    create_from_preview = true;
+                                }
+                                if small_secondary_btn(
+                                    ui,
+                                    pal,
+                                    if is_es { "Cerrar" } else { "Close" },
+                                    84.0,
+                                    30.0,
+                                ) {
+                                    close_preview = true;
+                                }
+                            });
+                        });
+                    });
+            });
+
+        if create_from_preview {
+            let name = if self.projects_modal.new_project_name.trim().is_empty() {
+                next_available_project_name(
+                    &self.account_index.projects,
+                    self.projects_modal.current_folder_id.as_deref(),
+                    &tpl.name,
+                )
+            } else {
+                self.projects_modal.new_project_name.trim().to_string()
+            };
+            let main_f = self.projects_modal.new_project_main_file.trim();
+            let main_opt = if main_f.is_empty() || main_f == "main.typ" {
+                None
+            } else {
+                Some(main_f)
+            };
+            match self.store.create_project(
+                &self.active_account_id,
+                &name,
+                self.projects_modal.current_folder_id.clone(),
+                main_opt,
+                Some(&tpl.id),
+            ) {
+                Ok(proj) => {
+                    self.reload_workspace_data();
+                    self.open_project(&proj.id);
+                    self.projects_modal.back_to_list();
+                    self.toast.show(
+                        if is_es {
+                            format!("Proyecto creado: {}", proj.name)
+                        } else {
+                            format!("Project created: {}", proj.name)
+                        },
+                        ToastKind::Success,
+                    );
+                    return true;
+                }
+                Err(e) => self.toast.show(e.to_string(), ToastKind::Error),
+            }
+        }
+
+        if close_preview {
+            self.projects_modal.preview_template_id = None;
+        }
+        false
     }
 }
 
@@ -1830,11 +2185,75 @@ fn render_folder_chip(
     (clicked, rename_req, del_req)
 }
 
+fn fit_rect_contain(bounds: Rect, content_size: Vec2) -> Rect {
+    if content_size.x <= 0.0 || content_size.y <= 0.0 || !bounds.is_positive() {
+        return bounds;
+    }
+    let scale = (bounds.width() / content_size.x).min(bounds.height() / content_size.y);
+    let fitted = Vec2::new(
+        (content_size.x * scale).max(1.0),
+        (content_size.y * scale).max(1.0),
+    );
+    Rect::from_center_size(bounds.center(), fitted)
+}
+
+fn paint_contained_page_thumb(
+    painter: &egui::Painter,
+    bounds: Rect,
+    tex: egui::TextureId,
+    tex_size: Vec2,
+    pal: &ThemePalette,
+) {
+    let page_rect = fit_rect_contain(bounds, tex_size);
+    painter.rect_filled(page_rect, CornerRadius::same(3), Color32::WHITE);
+    painter.image(
+        tex,
+        page_rect,
+        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+        Color32::WHITE,
+    );
+    painter.rect_stroke(
+        page_rect,
+        CornerRadius::same(3),
+        Stroke::new(
+            1.0,
+            if pal.is_dark {
+                Color32::from_black_alpha(90)
+            } else {
+                Color32::from_black_alpha(35)
+            },
+        ),
+        StrokeKind::Outside,
+    );
+}
+
+fn next_available_project_name(
+    projects: &[ProjectMeta],
+    folder_id: Option<&str>,
+    base: &str,
+) -> String {
+    let exists = |candidate: &str| {
+        projects.iter().any(|p| {
+            p.folder_id.as_deref() == folder_id && p.name.eq_ignore_ascii_case(candidate)
+        })
+    };
+    if !exists(base) {
+        return base.to_string();
+    }
+    for n in 2..=999 {
+        let cand = format!("{base} {n}");
+        if !exists(&cand) {
+            return cand;
+        }
+    }
+    base.to_string()
+}
+
 fn render_project_card(
     ui: &mut egui::Ui,
     pal: &ThemePalette,
     proj: &ProjectMeta,
-    thumb_tex: Option<egui::TextureId>,
+    thumb_info: Option<(egui::TextureId, Vec2)>,
     is_active: bool,
     w: f32,
     h: f32,
@@ -1847,7 +2266,6 @@ fn render_project_card(
     let thumb_h = (h - 36.0).max(80.0);
     let thumb_rect = Rect::from_min_size(r.min, Vec2::new(w, thumb_h));
 
-    // Fondo de miniatura tipo hoja de documento
     let border = if is_active {
         Stroke::new(1.5, pal.accent)
     } else if resp.hovered() {
@@ -1855,22 +2273,21 @@ fn render_project_card(
     } else {
         Stroke::new(1.0, pal.outline)
     };
+    let card_bg = if thumb_info.is_some() {
+        pal.surface
+    } else {
+        Color32::from_rgb(248, 249, 251)
+    };
     ui.painter().rect(
         thumb_rect,
         CornerRadius::same(8),
-        Color32::from_rgb(248, 249, 251),
+        card_bg,
         border,
         StrokeKind::Inside,
     );
 
-    if let Some(tex) = thumb_tex {
-        let img_rect = thumb_rect.shrink(3.0);
-        ui.painter().image(
-            tex,
-            img_rect,
-            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-            Color32::WHITE,
-        );
+    if let Some((tex, sz)) = thumb_info {
+        paint_contained_page_thumb(ui.painter(), thumb_rect.shrink(6.0), tex, sz, pal);
     } else {
         // Placeholder limpio de página Typst
         let inner = thumb_rect.shrink(14.0);
@@ -2009,15 +2426,16 @@ fn render_project_list_row(
 fn render_template_option_card(
     ui: &mut egui::Ui,
     pal: &ThemePalette,
-    icon: Icon,
     name: &str,
     description: &str,
     category: &str,
+    thumb_info: Option<(egui::TextureId, Vec2)>,
     selected: bool,
     deletable: bool,
     w: f32,
+    is_es: bool,
 ) -> (bool, bool) {
-    let h = 112.0;
+    let h = 196.0;
     let (r, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
     if resp.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -2033,41 +2451,76 @@ fn render_template_option_card(
     ui.painter()
         .rect(r, CornerRadius::same(10), fill, stroke, StrokeKind::Inside);
 
-    paint_icon(
-        ui.painter(),
-        Pos2::new(r.left() + 20.0, r.top() + 22.0),
-        icon,
-        16.0,
-        if selected { pal.accent_on_soft } else { pal.accent },
+    // Zona superior de vista previa en proporción real (`contain`)
+    let preview_h = 104.0;
+    let preview_rect = Rect::from_min_size(
+        Pos2::new(r.left() + 8.0, r.top() + 8.0),
+        Vec2::new((w - 16.0).max(40.0), preview_h),
+    );
+    ui.painter().rect(
+        preview_rect,
+        CornerRadius::same(7),
+        pal.surface_card,
+        Stroke::new(1.0, pal.outline),
+        StrokeKind::Inside,
     );
 
-    // Categoría arriba a la derecha
-    let cat_gal = ui.painter().layout_no_wrap(
-        category.to_string(),
-        FontId::proportional(10.0),
-        pal.on_surface_muted,
-    );
-    let cat_x = r.right() - cat_gal.size().x - if deletable { 30.0 } else { 12.0 };
-    ui.painter()
-        .galley(Pos2::new(cat_x, r.top() + 14.0), cat_gal, pal.on_surface_muted);
+    if let Some((tex, sz)) = thumb_info {
+        paint_contained_page_thumb(ui.painter(), preview_rect.shrink(5.0), tex, sz, pal);
+    } else {
+        paint_icon(
+            ui.painter(),
+            preview_rect.center(),
+            Icon::FileCode,
+            22.0,
+            pal.on_surface_muted,
+        );
+    }
 
+    // Ícono sutil de vista previa en hover
+    if resp.hovered() {
+        let eye_r = Rect::from_center_size(
+            Pos2::new(preview_rect.right() - 14.0, preview_rect.bottom() - 14.0),
+            Vec2::splat(20.0),
+        );
+        ui.painter().rect_filled(
+            eye_r,
+            CornerRadius::same(5),
+            Color32::from_black_alpha(150),
+        );
+        paint_icon(ui.painter(), eye_r.center(), Icon::Eye, 11.5, Color32::WHITE);
+    }
+
+    // Botón eliminar (solo plantillas personalizadas)
     let mut del_clicked = false;
     if deletable {
-        let del_rect = Rect::from_center_size(Pos2::new(r.right() - 16.0, r.top() + 20.0), Vec2::splat(20.0));
+        let del_rect = Rect::from_center_size(
+            Pos2::new(preview_rect.right() - 13.0, preview_rect.top() + 13.0),
+            Vec2::splat(20.0),
+        );
         let del_resp =
             ui.interact(del_rect, ui.scope_id().with(("del_tpl", name)), Sense::click());
         if del_resp.hovered() {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
+        ui.painter().rect_filled(
+            del_rect,
+            CornerRadius::same(5),
+            if del_resp.hovered() {
+                pal.red_soft
+            } else {
+                Color32::from_black_alpha(130)
+            },
+        );
         paint_icon(
             ui.painter(),
             del_rect.center(),
             Icon::Trash2,
-            12.0,
+            11.0,
             if del_resp.hovered() {
                 pal.red_disconnect
             } else {
-                pal.on_surface_muted
+                Color32::WHITE
             },
         );
         if del_resp.clicked() {
@@ -2075,25 +2528,46 @@ fn render_template_option_card(
         }
     }
 
-    let title_font = semibold(12.5);
-    let short_title = truncate_text_to_width(ui.painter(), name, title_font.clone(), w - 24.0);
+    let info_top = preview_rect.bottom() + 8.0;
+
+    // Título + categoría
+    let cat_gal = ui.painter().layout_no_wrap(
+        category.to_string(),
+        FontId::proportional(9.5),
+        pal.on_surface_muted,
+    );
+    let cat_x = r.right() - cat_gal.size().x - 10.0;
+    ui.painter()
+        .galley(Pos2::new(cat_x, info_top + 2.0), cat_gal, pal.on_surface_muted);
+
+    let title_font = semibold(12.0);
+    let max_title_w = (cat_x - r.left() - 16.0).max(50.0);
+    let short_title = truncate_text_to_width(ui.painter(), name, title_font.clone(), max_title_w);
     let t_gal = ui
         .painter()
         .layout_no_wrap(short_title, title_font, pal.on_surface);
     ui.painter()
-        .galley(Pos2::new(r.left() + 12.0, r.top() + 42.0), t_gal, pal.on_surface);
+        .galley(Pos2::new(r.left() + 10.0, info_top), t_gal, pal.on_surface);
 
+    // Descripción (máx. ~2 líneas)
+    let desc_text = if description.trim().is_empty() {
+        if is_es { "Ver vista previa..." } else { "Inspect template..." }
+    } else {
+        description
+    };
     let desc_gal = ui.painter().layout(
-        description.to_string(),
-        FontId::proportional(11.0),
+        desc_text.to_string(),
+        FontId::proportional(10.5),
         pal.on_surface_muted,
-        w - 24.0,
+        w - 20.0,
     );
-    ui.painter().galley(
-        Pos2::new(r.left() + 12.0, r.top() + 62.0),
-        desc_gal,
-        pal.on_surface_muted,
+    let desc_clip = Rect::from_min_max(
+        Pos2::new(r.left() + 10.0, info_top + 18.0),
+        Pos2::new(r.right() - 10.0, r.bottom() - 8.0),
     );
+    ui.painter()
+        .with_clip_rect(ui.clip_rect().intersect(desc_clip))
+        .galley(desc_clip.min, desc_gal, pal.on_surface_muted);
 
     (resp.clicked() && !del_clicked, del_clicked)
 }

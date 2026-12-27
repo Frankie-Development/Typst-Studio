@@ -573,6 +573,7 @@ impl TypstStudioApp {
                         self.pending_compile_at = None;
                         self.dispatch_compile_now();
                     }
+                    self.queue_missing_template_thumbs();
                 }
                 WorkerResponse::CompileReady {
                     seq,
@@ -660,6 +661,30 @@ impl TypstStudioApp {
                         },
                     );
                 }
+                WorkerResponse::TemplateThumbReady { template_id } => {
+                    self.thumb_cache.invalidate(&format!("tpl_{template_id}"));
+                }
+            }
+        }
+    }
+
+    pub(crate) fn queue_missing_template_thumbs(&mut self) {
+        if !self.compiler_fonts_ready {
+            return;
+        }
+        for tpl in &self.templates {
+            let thumb_path = self.store.template_thumb_path(&tpl.id);
+            if !thumb_path.is_file() {
+                let root_dir = self.store.template_files_dir(&tpl.id);
+                let _ = self
+                    .compiler_worker
+                    .tx
+                    .send(WorkerRequest::RenderTemplateThumb {
+                        template_id: tpl.id.clone(),
+                        root_dir,
+                        main_file: tpl.main_file.clone(),
+                        thumb_path,
+                    });
             }
         }
     }

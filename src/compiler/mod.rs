@@ -74,6 +74,12 @@ pub enum WorkerRequest {
         output_path: PathBuf,
         png_dpi: f32,
     },
+    RenderTemplateThumb {
+        template_id: String,
+        root_dir: PathBuf,
+        main_file: String,
+        thumb_path: PathBuf,
+    },
 }
 
 pub enum WorkerResponse {
@@ -96,6 +102,9 @@ pub enum WorkerResponse {
     ExportFinished {
         ok: bool,
         message: String,
+    },
+    TemplateThumbReady {
+        template_id: String,
     },
 }
 
@@ -126,7 +135,8 @@ impl TypstWorker {
                                 WorkerRequest::CompilePreview { .. } => {
                                     req = next;
                                 }
-                                WorkerRequest::Export { .. } => {
+                                WorkerRequest::Export { .. }
+                                | WorkerRequest::RenderTemplateThumb { .. } => {
                                     deferred_exports.push(next);
                                 }
                             }
@@ -288,6 +298,37 @@ fn handle_request(
             };
             let _ = res_tx.send(WorkerResponse::ExportFinished { ok, message });
             repaint_ctx.request_repaint();
+        }
+        WorkerRequest::RenderTemplateThumb {
+            template_id,
+            root_dir,
+            main_file,
+            thumb_path,
+        } => {
+            if let Ok(world) = StudioWorld::new(
+                Arc::clone(env),
+                root_dir,
+                &main_file,
+                HashMap::new(),
+                BTreeMap::new(),
+            ) {
+                let warned = typst::compile::<PagedDocument>(&world);
+                if let Ok(doc) = warned.output
+                    && let Some(page) = doc.pages().first()
+                {
+                    let opts = RenderOptions {
+                        pixel_per_pt: Scalar::new(1.1),
+                        render_bleed: false,
+                    };
+                    let pix = typst_render::render(page, &opts);
+                    if let Ok(png_bytes) = pix.encode_png()
+                        && write_thumbnail_png(&thumb_path, &png_bytes).is_ok()
+                    {
+                        let _ = res_tx.send(WorkerResponse::TemplateThumbReady { template_id });
+                        repaint_ctx.request_repaint();
+                    }
+                }
+            }
         }
     }
 }
