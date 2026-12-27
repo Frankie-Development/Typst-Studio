@@ -120,7 +120,9 @@ impl TypstStudioApp {
                     }
 
                     ui.add_space(4.0);
-                    if !self.compiler_fonts_ready {
+                    if !has_project {
+                        // Sin badge de estado mientras no haya proyecto abierto
+                    } else if !self.compiler_fonts_ready {
                         paint_status_badge(
                             ui,
                             if is_es {

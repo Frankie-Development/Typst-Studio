@@ -4560,14 +4560,14 @@ dependencies = [
 
 [[package]]
 name = "studio-build"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "winresource",
 ]
 
 [[package]]
 name = "studio-ui"
-version = "0.27.0"
+version = "0.33.0"
 dependencies = [
  "color-picker",
  "date-picker",
@@ -5277,7 +5277,7 @@ dependencies = [
 
 [[package]]
 name = "typst-studio"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "eframe",

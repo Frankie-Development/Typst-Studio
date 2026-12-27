@@ -34,9 +34,14 @@ impl TypstStudioApp {
         // Cabecera: nombre de archivo + estado guardado + ajuste de línea + botón guardar
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            let dirty_mark = if self.active_file_dirty { " •" } else { "" };
+            let header_title = if self.active_project_id.is_some() {
+                let dirty_mark = if self.active_file_dirty { " •" } else { "" };
+                format!("{}{dirty_mark}", self.active_file_name)
+            } else {
+                "Editor".to_string()
+            };
             ui.label(
-                RichText::new(format!("{}{dirty_mark}", self.active_file_name))
+                RichText::new(header_title)
                     .font(semibold(13.5))
                     .color(pal.on_surface),
             );
@@ -85,16 +90,18 @@ impl TypstStudioApp {
                     self.config.save();
                 }
 
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(format!(
-                        "{} {}",
-                        self.active_file_content.split('\n').count().max(1),
-                        if is_es { "lín." } else { "lines" }
-                    ))
-                    .size(11.0)
-                    .color(pal.on_surface_muted),
-                );
+                if self.active_project_id.is_some() {
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(format!(
+                            "{} {}",
+                            self.active_file_content.split('\n').count().max(1),
+                            if is_es { "lín." } else { "lines" }
+                        ))
+                        .size(11.0)
+                        .color(pal.on_surface_muted),
+                    );
+                }
             });
         });
 

@@ -8,7 +8,7 @@ use crate::compiler::{
     OutlineItem, TypstDiagnostic, TypstWorker, WorkerRequest, WorkerResponse,
 };
 use crate::config::AppConfig;
-use crate::models::{Account, AccountIndex, ProjectMeta, TemplateMeta};
+use crate::models::{Account, AccountIndex, TemplateMeta};
 use crate::storage::thumbs::ThumbnailCache;
 use crate::storage::WorkspaceStore;
 use crate::APP_TITLE;
@@ -136,37 +136,25 @@ impl TypstStudioApp {
         };
         let templates = store.load_templates();
 
-        let initial_project: Option<ProjectMeta> = config
-            .last_project_id
-            .as_ref()
-            .and_then(|pid| account_index.projects.iter().find(|p| &p.id == pid))
-            .or_else(|| account_index.projects.first())
-            .cloned();
+        // Al iniciar siempre arranca vacío (sin código ni vista previa) y abre el modal de Espacios.
+        let active_project_id: Option<String> = None;
+        let active_project_name = if config.lang == StudioLang::Es {
+            "Sin proyecto"
+        } else {
+            "No project"
+        }
+        .to_string();
+        let active_file_name = String::new();
+        let active_file_content = String::new();
 
-        let (active_project_id, active_project_name, active_file_name, active_file_content) =
-            if let Some(proj) = initial_project {
-                let text = store
-                    .read_project_file_text(&active_account_id, &proj.id, &proj.main_file)
-                    .unwrap_or_default();
-                (Some(proj.id), proj.name, proj.main_file, text)
-            } else {
-                (
-                    None,
-                    "Sin proyecto".to_string(),
-                    "main.typ".to_string(),
-                    String::new(),
-                )
-            };
-
-        let open_projects_on_start = active_project_id.is_none();
-        let pending_compile_at = active_project_id.as_ref().map(|_| Instant::now());
+        let open_projects_on_start = true;
+        let pending_compile_at = None;
 
         config.last_account_id = if active_account_id.is_empty() {
             None
         } else {
             Some(active_account_id.clone())
         };
-        config.last_project_id = active_project_id.clone();
 
         let options_sidebar_compact = config.options_sidebar_compact;
         let code_undo = CodeUndoHistory::new(&active_file_content);
