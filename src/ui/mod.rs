@@ -359,35 +359,132 @@ impl TypstStudioApp {
         self.schedule_compile(false);
     }
 
-    pub(crate) fn save_active_file(&mut self, show_toast: bool) {
-        if !self.active_file_dirty {
-            return;
-        }
-        let Some(ref proj_id) = self.active_project_id else {
+    pub(crate) fn save_active_file(&mut self, manual_save: bool) {
+        let Some(proj_id) = self.active_project_id.clone() else {
             return;
         };
-        match self.store.write_project_file_text(
-            &self.active_account_id,
-            proj_id,
-            &self.active_file_name,
-            &self.active_file_content,
-        ) {
-            Ok(()) => {
-                self.active_file_dirty = false;
-                self.last_edit_at = None;
-                self.versions_ui.invalidate();
-                if show_toast {
+        let is_es = self.config.lang == StudioLang::Es;
+        let mut wrote_disk = false;
+
+        if self.active_file_dirty {
+            match self.store.write_project_file_text(
+                &self.active_account_id,
+                &proj_id,
+                &self.active_file_name,
+                &self.active_file_content,
+            ) {
+                Ok(()) => {
+                    self.active_file_dirty = false;
+                    self.last_edit_at = None;
+                    self.versions_ui.invalidate();
+                    wrote_disk = true;
+                }
+                Err(e) => {
+                    if manual_save {
+                        self.toast.show(e.to_string(), ToastKind::Error);
+                    }
+                    return;
+                }
+            }
+        }
+
+        if !manual_save {
+            if wrote_disk {
+                self.ensure_versions_refreshed();
+            }
+            return;
+        }
+
+        // Guardado manual: además de persistir en disco, registra una versión si hay cambios frente a HEAD.
+        let status = self
+            .store
+            .working_tree_status(&self.active_account_id, &proj_id)
+            .ok();
+
+        if let Some(st) = status
+            && st.has_changes()
+        {
+            let author = self
+                .accounts
+                .iter()
+                .find(|a| a.id == self.active_account_id)
+                .map(|a| a.name.clone())
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or_else(|| "Local".to_string());
+            let focus_file = if !self.active_file_name.trim().is_empty() {
+                self.active_file_name.as_str()
+            } else {
+                st.changes
+                    .first()
+                    .map(|c| c.rel_path.as_str())
+                    .unwrap_or("main.typ")
+            };
+            let msg = if st.changes.len() <= 1 {
+                if is_es {
+                    format!("Guardado · {focus_file}")
+                } else {
+                    format!("Saved · {focus_file}")
+                }
+            } else {
+                let extra = st.changes.len() - 1;
+                if is_es {
+                    format!("Guardado · {focus_file} (+{extra} más)")
+                } else {
+                    format!("Saved · {focus_file} (+{extra} more)")
+                }
+            };
+
+            match self
+                .store
+                .create_version_commit(&self.active_account_id, &proj_id, &msg, &author)
+            {
+                Ok(commit) => {
+                    self.versions_ui.invalidate();
+                    self.ensure_versions_refreshed();
                     self.toast.show(
-                        format!("Guardado: {}", self.active_file_name),
+                        if is_es {
+                            format!(
+                                "Guardado · versión #{} creada",
+                                commit.short_id()
+                            )
+                        } else {
+                            format!(
+                                "Saved · version #{} created",
+                                commit.short_id()
+                            )
+                        },
                         ToastKind::Success,
                     );
                 }
-            }
-            Err(e) => {
-                if show_toast {
-                    self.toast.show(e.to_string(), ToastKind::Error);
+                Err(e) => {
+                    self.toast.show(
+                        if is_es {
+                            format!("Guardado en disco (versión omitida: {e})")
+                        } else {
+                            format!("Saved to disk (version skipped: {e})")
+                        },
+                        ToastKind::Info,
+                    );
                 }
             }
+        } else if wrote_disk {
+            self.toast.show(
+                if is_es {
+                    format!("Guardado: {}", self.active_file_name)
+                } else {
+                    format!("Saved: {}", self.active_file_name)
+                },
+                ToastKind::Success,
+            );
+        } else {
+            self.toast.show(
+                if is_es {
+                    "Guardado · sin cambios nuevos desde la última versión"
+                } else {
+                    "Saved · no new changes since last version"
+                },
+                ToastKind::Info,
+            );
         }
     }
 

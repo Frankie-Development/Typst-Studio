@@ -28,22 +28,25 @@ impl TypstStudioApp {
         let is_es = self.config.lang == StudioLang::Es;
         let has_project = self.active_project_id.is_some();
 
+        let has_uncommitted = has_project
+            && (self.active_file_dirty || self.versions_ui.status.has_changes());
+
         let save_tip = if !has_project {
             if is_es {
                 "Guardar (ningún proyecto abierto)"
             } else {
                 "Save (no project open)"
             }
-        } else if self.active_file_dirty {
+        } else if has_uncommitted {
             if is_es {
-                "Guardar cambios (Ctrl+S)"
+                "Guardar y crear versión (Ctrl+S)"
             } else {
-                "Save changes (Ctrl+S)"
+                "Save & create version (Ctrl+S)"
             }
         } else if is_es {
-            "Guardar (Ctrl+S)"
+            "Guardar y registrar versión (Ctrl+S)"
         } else {
-            "Save (Ctrl+S)"
+            "Save & record version (Ctrl+S)"
         };
 
         let extra_btns = [
@@ -66,8 +69,8 @@ impl TypstStudioApp {
             )
             .active(self.import_menu.open),
             TitleBarExtraBtn::new(Icon::Save, save_tip)
-                .active(has_project && self.active_file_dirty)
-                .dot(if has_project && self.active_file_dirty {
+                .active(has_uncommitted)
+                .dot(if has_uncommitted {
                     Some(pal.amber_pause)
                 } else {
                     None
