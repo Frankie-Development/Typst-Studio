@@ -1,7 +1,47 @@
-/target
+# Rust & Windows build
+/target/
+**/*.rs.bk
+*.pdb
+
+# Empaquetado, instaladores y firmas (Inno / WinUI / MSIX)
+/dist/
+/out/
+*.msix
+*.appx
+*.cer
+*.pfx
+
+# Secretos, credenciales y estado local
+.env
+.env.*
+!.env.example
+.dev.vars
+*.key
+*.pem
 config.json
 *.log
+*.tmp
+*.bak
+
+# Cloudflare Worker / Node local
+/worker/
+.wrangler/
+node_modules/
+
+# Diseño y recursos fuente locales (Affinity)
 images/
 *.af
 *.aftemplate
+*.af~lock~
+
+# IDE y sistema operativo
+.vscode/
+.idea/
+.vs/
+*.user
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Específico del proyecto
 workspace_data/
