@@ -529,19 +529,40 @@ impl TypstStudioApp {
         let overrides = self.current_compiler_overrides();
         let image_fx = self.current_project_image_fx();
 
-        let _ = self
+        if self
             .compiler_worker
-            .tx
             .send(WorkerRequest::CompilePreview {
                 seq: self.compile_seq,
                 root_dir,
-                main_file,
+                main_file: main_file.clone(),
                 overrides,
                 image_fx,
                 pixel_per_pt: 2.0,
                 need_raster_pages: !self.webview_available,
                 thumb_path,
-            });
+            })
+            .is_err()
+        {
+            self.preview_compiling = false;
+            self.compile_started_at = None;
+            self.preview_has_errors = true;
+            let is_es = self.config.lang == StudioLang::Es;
+            let msg = if is_es {
+                "El hilo compilador de Typst se detuvo inesperadamente."
+            } else {
+                "The Typst compiler worker stopped unexpectedly."
+            };
+            self.diagnostics = vec![TypstDiagnostic {
+                severity: crate::compiler::DiagnosticSeverity::Error,
+                file: Some(main_file),
+                line: None,
+                column: None,
+                message: msg.to_string(),
+                hints: Vec::new(),
+            }];
+            self.issues_count = 1;
+            self.toast.show(msg, ToastKind::Error);
+        }
     }
 
     fn poll_compiler(&mut self, ctx: &egui::Context) {
@@ -568,7 +589,27 @@ impl TypstStudioApp {
                 }
             }
 
-        while let Ok(resp) = self.compiler_worker.rx.try_recv() {
+        loop {
+            let resp = match self.compiler_worker.rx.try_recv() {
+                Ok(resp) => resp,
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    if self.preview_compiling || self.exporting {
+                        self.preview_compiling = false;
+                        self.compile_started_at = None;
+                        self.exporting = false;
+                        self.preview_has_errors = true;
+                        let is_es = self.config.lang == StudioLang::Es;
+                        let msg = if is_es {
+                            "El hilo compilador de Typst se desconectó."
+                        } else {
+                            "The Typst compiler worker disconnected."
+                        };
+                        self.toast.show(msg, ToastKind::Error);
+                    }
+                    break;
+                }
+            };
             match resp {
                 WorkerResponse::FontsReady => {
                     self.compiler_fonts_ready = true;
@@ -683,7 +724,6 @@ impl TypstStudioApp {
                 let root_dir = self.store.template_files_dir(&tpl.id);
                 let _ = self
                     .compiler_worker
-                    .tx
                     .send(WorkerRequest::RenderTemplateThumb {
                         template_id: tpl.id.clone(),
                         root_dir,

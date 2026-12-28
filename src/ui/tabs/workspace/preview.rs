@@ -808,9 +808,8 @@ impl TypstStudioApp {
             let overrides = self.current_compiler_overrides();
             let image_fx = self.current_project_image_fx();
             self.exporting = true;
-            let _ = self
+            if self
                 .compiler_worker
-                .tx
                 .send(crate::compiler::WorkerRequest::Export {
                     root_dir,
                     main_file,
@@ -819,7 +818,20 @@ impl TypstStudioApp {
                     format,
                     output_path: path,
                     png_dpi: 300.0,
-                });
+                })
+                .is_err()
+            {
+                self.exporting = false;
+                self.toast.show(
+                    if is_es {
+                        "No se pudo enviar la exportación al compilador."
+                    } else {
+                        "Could not send export request to the compiler."
+                    },
+                    ToastKind::Error,
+                );
+                return;
+            }
             self.toast.show(
                 if is_es {
                     format!("Exportando {filter_name}...")

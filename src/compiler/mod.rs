@@ -110,52 +110,143 @@ pub enum WorkerResponse {
 }
 
 pub struct TypstWorker {
-    pub tx: Sender<WorkerRequest>,
+    preview_tx: Sender<WorkerRequest>,
+    bg_tx: Sender<WorkerRequest>,
     pub rx: Receiver<WorkerResponse>,
 }
 
 impl TypstWorker {
     pub fn spawn(repaint_ctx: egui::Context) -> Self {
-        let (req_tx, req_rx) = mpsc::channel::<WorkerRequest>();
+        let (preview_tx, preview_rx) = mpsc::channel::<WorkerRequest>();
+        let (bg_tx, bg_rx) = mpsc::channel::<WorkerRequest>();
         let (res_tx, res_rx) = mpsc::channel::<WorkerResponse>();
 
         thread::Builder::new()
-            .name("typst-compiler-worker".to_string())
+            .name("typst-preview-worker".to_string())
             .spawn(move || {
                 let env = Arc::new(SharedCompilerEnv::build());
+
+                // Hilo secundario independiente para miniaturas de plantillas y exportaciones,
+                // evitando que bloqueen nunca la compilación interactiva de la vista previa.
+                let bg_env = Arc::clone(&env);
+                let bg_res_tx = res_tx.clone();
+                let bg_repaint_ctx = repaint_ctx.clone();
+                let _ = thread::Builder::new()
+                    .name("typst-bg-worker".to_string())
+                    .spawn(move || {
+                        while let Ok(bg_req) = bg_rx.recv() {
+                            handle_request_safe(&bg_env, bg_req, &bg_res_tx, &bg_repaint_ctx);
+                        }
+                    });
+
                 let _ = res_tx.send(WorkerResponse::FontsReady);
                 repaint_ctx.request_repaint();
 
-                while let Ok(mut req) = req_rx.recv() {
+                while let Ok(mut req) = preview_rx.recv() {
                     // Si llegaron varias peticiones de compilación mientras compilábamos,
-                    // descartamos las intermedias y nos quedamos con la más reciente (sin perder Export).
-                    if matches!(req, WorkerRequest::CompilePreview { .. }) {
-                        let mut deferred_exports = Vec::new();
-                        while let Ok(next) = req_rx.try_recv() {
-                            match next {
-                                WorkerRequest::CompilePreview { .. } => {
-                                    req = next;
-                                }
-                                WorkerRequest::Export { .. }
-                                | WorkerRequest::RenderTemplateThumb { .. } => {
-                                    deferred_exports.push(next);
-                                }
-                            }
-                        }
-                        handle_request(&env, req, &res_tx, &repaint_ctx);
-                        for exp in deferred_exports {
-                            handle_request(&env, exp, &res_tx, &repaint_ctx);
-                        }
-                    } else {
-                        handle_request(&env, req, &res_tx, &repaint_ctx);
+                    // descartamos las intermedias y nos quedamos solo con la más reciente.
+                    while let Ok(next) = preview_rx.try_recv() {
+                        req = next;
                     }
+                    handle_request_safe(&env, req, &res_tx, &repaint_ctx);
                 }
             })
             .expect("No se pudo iniciar el hilo del compilador Typst");
 
         Self {
-            tx: req_tx,
+            preview_tx,
+            bg_tx,
             rx: res_rx,
+        }
+    }
+
+    pub fn send(&self, req: WorkerRequest) -> Result<(), &'static str> {
+        let sent = match req {
+            WorkerRequest::CompilePreview { .. } => self.preview_tx.send(req),
+            WorkerRequest::Export { .. } | WorkerRequest::RenderTemplateThumb { .. } => {
+                self.bg_tx.send(req)
+            }
+        };
+        sent.map_err(|_| "El canal del compilador Typst está desconectado")
+    }
+}
+
+fn panic_payload_message(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "Pánico interno inesperado en el compilador Typst".to_string()
+    }
+}
+
+fn handle_request_safe(
+    env: &Arc<SharedCompilerEnv>,
+    req: WorkerRequest,
+    res_tx: &Sender<WorkerResponse>,
+    repaint_ctx: &egui::Context,
+) {
+    enum PanicFallback {
+        Preview {
+            seq: u64,
+            main_file: String,
+            started: std::time::Instant,
+        },
+        Export,
+        Thumb,
+    }
+
+    let fallback = match &req {
+        WorkerRequest::CompilePreview { seq, main_file, .. } => PanicFallback::Preview {
+            seq: *seq,
+            main_file: main_file.clone(),
+            started: std::time::Instant::now(),
+        },
+        WorkerRequest::Export { .. } => PanicFallback::Export,
+        WorkerRequest::RenderTemplateThumb { .. } => PanicFallback::Thumb,
+    };
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        handle_request(env, req, res_tx, repaint_ctx);
+    }));
+
+    if let Err(payload) = result {
+        let msg = panic_payload_message(payload.as_ref());
+        match fallback {
+            PanicFallback::Preview {
+                seq,
+                main_file,
+                started,
+            } => {
+                let _ = res_tx.send(WorkerResponse::CompileFailed {
+                    seq,
+                    diagnostics: vec![TypstDiagnostic {
+                        severity: DiagnosticSeverity::Error,
+                        file: Some(main_file),
+                        line: None,
+                        column: None,
+                        message: format!("Error interno del compilador: {msg}"),
+                        hints: vec![
+                            "El hilo compilador se recuperó automáticamente; revisa el documento o los paquetes @preview."
+                                .to_string(),
+                        ],
+                    }],
+                    outline: Vec::new(),
+                    elapsed_ms: started.elapsed().as_millis(),
+                });
+                repaint_ctx.request_repaint();
+            }
+            PanicFallback::Export => {
+                let _ = res_tx.send(WorkerResponse::ExportFinished {
+                    ok: false,
+                    message: format!("Error interno al exportar: {msg}"),
+                });
+                repaint_ctx.request_repaint();
+            }
+            PanicFallback::Thumb => {
+                eprintln!("[typst-bg-worker] pánico al renderizar miniatura: {msg}");
+            }
         }
     }
 }

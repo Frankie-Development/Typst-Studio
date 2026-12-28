@@ -23,7 +23,10 @@ pub enum WebViewEvent {
 }
 
 #[cfg(windows)]
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
 
 #[cfg(windows)]
 use wry::{
@@ -36,6 +39,7 @@ pub struct PreviewWebViewHost {
     web_context: Option<WebContext>,
     webview: Option<WebView>,
     init_failed: bool,
+    dom_ready: Arc<AtomicBool>,
     last_svg_seq: u64,
     last_bounds: Option<(i32, i32, u32, u32)>,
     last_visible: bool,
@@ -55,6 +59,7 @@ impl Default for PreviewWebViewHost {
             web_context: None,
             webview: None,
             init_failed: false,
+            dom_ready: Arc::new(AtomicBool::new(false)),
             last_svg_seq: 0,
             last_bounds: None,
             last_visible: false,
@@ -88,7 +93,7 @@ impl PreviewWebViewHost {
     }
 
     pub fn apply_theme_now(&mut self, bg: Color32, outline: Color32) {
-        if self.last_theme == Some((bg, outline)) {
+        if self.last_theme == Some((bg, outline)) || !self.dom_ready.load(Ordering::Acquire) {
             return;
         }
         if let Some(wv) = &self.webview {
@@ -157,18 +162,29 @@ impl PreviewWebViewHost {
             let wc = self.web_context.as_mut().unwrap();
 
             let events_sink = Arc::clone(&self.events);
+            let dom_ready_flag = Arc::clone(&self.dom_ready);
+            dom_ready_flag.store(false, Ordering::Release);
             let repainter = ctx.clone();
-            let html = build_viewer_html(bg, outline, svgs, zoom, fit_mode, page_mode);
+            // Pasar HTML vacío (sin SVGs embebidos) para no superar jamás el límite de 2 MB
+            // de `NavigateToString` en WebView2 cuando el documento contiene imágenes Base64.
+            // Además, iniciar con `with_visible(false)` evita que un fallo en `build_as_child`
+            // deje un HWND hijo visible zombi superpuesto a egui (bug de `wry` 0.58).
+            let html = build_viewer_html(bg, outline, zoom, fit_mode, page_mode);
 
             let builder = WebViewBuilder::new_with_web_context(wc)
                 .with_bounds(wry_rect)
-                .with_visible(true)
+                .with_visible(false)
                 .with_focused(false)
                 .with_devtools(false)
                 .with_default_context_menus(false)
                 .with_background_color((bg.r(), bg.g(), bg.b(), 255))
                 .with_ipc_handler(move |req| {
                     let body = req.body();
+                    if body == "cmd:ready" {
+                        dom_ready_flag.store(true, Ordering::Release);
+                        repainter.request_repaint_of(egui::ViewportId::ROOT);
+                        return;
+                    }
                     let ev = if let Some(rest) = body.strip_prefix("zoom:") {
                         rest.parse::<f32>().ok().map(WebViewEvent::ZoomChanged)
                     } else {
@@ -193,9 +209,11 @@ impl PreviewWebViewHost {
 
             match builder.build_as_child(frame) {
                 Ok(wv) => {
+                    let _ = wv.set_visible(true);
                     let _ = wv.focus_parent();
                     self.webview = Some(wv);
-                    self.last_svg_seq = svg_seq;
+                    // Dejar `last_svg_seq = 0` para inyectar los SVGs en cuanto llegue `cmd:ready`.
+                    self.last_svg_seq = 0;
                     self.last_bounds = Some(bounds_tuple);
                     self.last_visible = true;
                     self.last_theme = Some((bg, outline));
@@ -203,7 +221,8 @@ impl PreviewWebViewHost {
                     self.last_fit_mode = fit_mode;
                     self.last_page_mode = page_mode;
                 }
-                Err(_) => {
+                Err(err) => {
+                    eprintln!("[pdf_webview] WebView2 build_as_child falló: {err}");
                     self.init_failed = true;
                 }
             }
@@ -211,12 +230,14 @@ impl PreviewWebViewHost {
         }
 
         if let Some(wv) = &self.webview {
+            let is_ready = self.dom_ready.load(Ordering::Acquire);
+
             if self.last_bounds != Some(bounds_tuple) {
                 let _ = wv.set_bounds(wry_rect);
                 self.last_bounds = Some(bounds_tuple);
             }
 
-            if self.last_theme != Some((bg, outline)) {
+            if is_ready && self.last_theme != Some((bg, outline)) {
                 let _ = wv.set_background_color((bg.r(), bg.g(), bg.b(), 255));
                 let bg_hex = format!("#{:02X}{:02X}{:02X}", bg.r(), bg.g(), bg.b());
                 let bd_hex = format!("#{:02X}{:02X}{:02X}", outline.r(), outline.g(), outline.b());
@@ -226,16 +247,23 @@ impl PreviewWebViewHost {
                 self.last_theme = Some((bg, outline));
             }
 
-            if self.last_svg_seq != svg_seq {
-                if let Ok(json) = serde_json::to_string(svgs) {
-                    let _ = wv.evaluate_script(&format!(
-                        "if(window.__setPages)window.__setPages({json});"
-                    ));
+            if is_ready && self.last_svg_seq != svg_seq {
+                let _ = wv.evaluate_script(&format!(
+                    "if(window.__beginPages)window.__beginPages({});",
+                    svgs.len()
+                ));
+                for (idx, svg) in svgs.iter().enumerate() {
+                    if let Ok(json) = serde_json::to_string(svg) {
+                        let _ = wv.evaluate_script(&format!(
+                            "if(window.__setPage)window.__setPage({idx},{json});"
+                        ));
+                    }
                 }
+                let _ = wv.evaluate_script("if(window.__endPages)window.__endPages();");
                 self.last_svg_seq = svg_seq;
             }
 
-            if self.last_fit_mode != fit_mode || (self.last_zoom - zoom).abs() > 0.005 {
+            if is_ready && (self.last_fit_mode != fit_mode || (self.last_zoom - zoom).abs() > 0.005) {
                 let fit_str = match fit_mode {
                     studio_ui::widgets::ZoomFitMode::FitWidth => "width",
                     studio_ui::widgets::ZoomFitMode::FitHeight => "height",
@@ -249,7 +277,7 @@ impl PreviewWebViewHost {
                 self.last_fit_mode = fit_mode;
             }
 
-            if self.last_page_mode != page_mode {
+            if is_ready && self.last_page_mode != page_mode {
                 let mode_str = match page_mode {
                     studio_ui::widgets::DocumentPreviewMode::Light => "light",
                     studio_ui::widgets::DocumentPreviewMode::Dark => "dark",
@@ -286,7 +314,7 @@ impl PreviewWebViewHost {
     }
 
     pub fn sync_toast(&mut self, toast: Option<(&str, Color32, Color32, Color32)>) {
-        if !self.is_svg_visible() {
+        if !self.is_svg_visible() || !self.dom_ready.load(Ordering::Acquire) {
             return;
         }
         let next = toast.map(|(msg, bg, border, fg)| (msg.to_string(), bg, border, fg));
@@ -327,14 +355,12 @@ impl PreviewWebViewHost {
 fn build_viewer_html(
     bg: Color32,
     outline: Color32,
-    initial_svgs: &[String],
     zoom: f32,
     fit_mode: studio_ui::widgets::ZoomFitMode,
     page_mode: studio_ui::widgets::DocumentPreviewMode,
 ) -> String {
     let bg_hex = format!("#{:02X}{:02X}{:02X}", bg.r(), bg.g(), bg.b());
     let bd_hex = format!("#{:02X}{:02X}{:02X}", outline.r(), outline.g(), outline.b());
-    let initial_json = serde_json::to_string(initial_svgs).unwrap_or_else(|_| "[]".to_string());
     let fit_str = match fit_mode {
         studio_ui::widgets::ZoomFitMode::FitWidth => "width",
         studio_ui::widgets::ZoomFitMode::FitHeight => "height",
@@ -515,28 +541,43 @@ fn build_viewer_html(
     pagesEl.classList.toggle('invert-page', mode === 'invert');
   }};
 
-  window.__setPages = function(svgs) {{
-    const sl = vp.scrollLeft;
-    const st = vp.scrollTop;
-    const pw = calcPageWidth();
+  let pendingScrollLeft = 0;
+  let pendingScrollTop = 0;
 
-    while (pagesEl.children.length > svgs.length) {{
+  window.__beginPages = function(count) {{
+    pendingScrollLeft = vp.scrollLeft;
+    pendingScrollTop = vp.scrollTop;
+    while (pagesEl.children.length > count) {{
       pagesEl.removeChild(pagesEl.lastChild);
     }}
-    for (let i = 0; i < svgs.length; i++) {{
-      let div = pagesEl.children[i];
-      if (!div) {{
-        div = document.createElement('div');
-        div.className = 'page';
-        pagesEl.appendChild(div);
-      }}
-      div.style.width = pw + 'px';
-      if (div.innerHTML !== svgs[i]) {{
-        div.innerHTML = svgs[i];
-      }}
+  }};
+
+  window.__setPage = function(i, svg) {{
+    const pw = calcPageWidth();
+    let div = pagesEl.children[i];
+    if (!div) {{
+      div = document.createElement('div');
+      div.className = 'page';
+      pagesEl.appendChild(div);
     }}
-    vp.scrollLeft = sl;
-    vp.scrollTop = st;
+    div.style.width = pw + 'px';
+    if (div.innerHTML !== svg) {{
+      div.innerHTML = svg;
+    }}
+  }};
+
+  window.__endPages = function() {{
+    if (fitMode !== 'custom') applyPageSizes();
+    vp.scrollLeft = pendingScrollLeft;
+    vp.scrollTop = pendingScrollTop;
+  }};
+
+  window.__setPages = function(svgs) {{
+    window.__beginPages(svgs.length);
+    for (let i = 0; i < svgs.length; i++) {{
+      window.__setPage(i, svgs[i]);
+    }}
+    window.__endPages();
   }};
 
   // Bloquear menú contextual nativo del navegador en la vista previa
@@ -675,7 +716,9 @@ fn build_viewer_html(
     toastEl.style.display = 'block';
   }};
 
-  window.__setPages({initial_json});
+  if (window.ipc) {{
+    window.ipc.postMessage('cmd:ready');
+  }}
 }})();
 </script>
 </body>
