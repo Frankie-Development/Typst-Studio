@@ -37,7 +37,7 @@ permissions:
 
 jobs:
   release:
-    uses: Frankie-Development/workflows/.github/workflows/rust-release.yml@main
+    uses: Frankie-Devs/workflows/.github/workflows/rust-release.yml@main
     with:
       app_name: "Typst Studio"
       binary_name: "typst-studio"

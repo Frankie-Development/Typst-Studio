@@ -173,7 +173,7 @@ impl TypstStudioApp {
         let options_sidebar_compact = config.options_sidebar_compact;
         let code_undo = CodeUndoHistory::new(&active_file_content);
         let mut updater = AppUpdater::new(UpdaterConfig {
-            owner: "Frankie-Development".to_string(),
+            owner: "Frankie-Devs".to_string(),
             repo: "Typst-Studio".to_string(),
             current_version: env!("CARGO_PKG_VERSION").to_string(),
             channel: UpdateChannel::Stable,
