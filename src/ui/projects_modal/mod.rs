@@ -197,6 +197,9 @@ impl TypstStudioApp {
             }
         }
 
+        let card_id = Id::unique("typst_projects_modal_card");
+        let card_layer = egui::LayerId::new(egui::Order::Foreground, card_id);
+
         // Backdrop oscuro
         egui::Area::new(Id::unique("typst_projects_modal_backdrop"))
             .order(egui::Order::Foreground)
@@ -209,6 +212,10 @@ impl TypstStudioApp {
                     self.projects_modal_open = false;
                 }
             });
+
+        // Garantizar siempre que la tarjeta del modal quede por encima de su backdrop
+        // (en egui, hacer clic en el backdrop promueve su Area al frente de Order::Foreground).
+        ctx.move_to_top(card_layer);
 
         if !self.projects_modal_open {
             return;
@@ -223,7 +230,7 @@ impl TypstStudioApp {
 
         let mut close_modal = false;
 
-        egui::Area::new(Id::unique("typst_projects_modal_card"))
+        egui::Area::new(card_id)
             .order(egui::Order::Foreground)
             .fixed_pos(modal_pos)
             .show(ctx, |ui| {
@@ -2161,6 +2168,9 @@ impl TypstStudioApp {
         let mut close_preview = false;
         let mut create_from_preview = false;
 
+        let tpl_card_id = Id::unique("typst_template_preview_card");
+        let tpl_card_layer = egui::LayerId::new(egui::Order::Tooltip, tpl_card_id);
+
         // Backdrop secundario encima del modal de Espacios
         egui::Area::new(Id::unique("typst_template_preview_backdrop"))
             .order(egui::Order::Tooltip)
@@ -2173,6 +2183,7 @@ impl TypstStudioApp {
                     close_preview = true;
                 }
             });
+        ctx.move_to_top(tpl_card_layer);
 
         let modal_w = (screen.width() - 96.0).clamp(520.0, 760.0);
         let modal_h = (screen.height() - 96.0).clamp(400.0, 580.0);
@@ -2188,7 +2199,7 @@ impl TypstStudioApp {
             .get_or_load(ctx, &thumb_key, &thumb_path)
             .map(|t| (t.id(), t.resolution_vec2()));
 
-        egui::Area::new(Id::unique("typst_template_preview_card"))
+        egui::Area::new(tpl_card_id)
             .order(egui::Order::Tooltip)
             .fixed_pos(modal_pos)
             .show(ctx, |ui| {
@@ -2466,6 +2477,9 @@ impl TypstStudioApp {
         let mut close_preview = false;
         let mut create_from_uni = false;
 
+        let uni_card_id = Id::unique("typst_uni_preview_card");
+        let uni_card_layer = egui::LayerId::new(egui::Order::Tooltip, uni_card_id);
+
         egui::Area::new(Id::unique("typst_uni_preview_backdrop"))
             .order(egui::Order::Tooltip)
             .fixed_pos(screen.min)
@@ -2477,6 +2491,7 @@ impl TypstStudioApp {
                     close_preview = true;
                 }
             });
+        ctx.move_to_top(uni_card_layer);
 
         let modal_w = (screen.width() - 96.0).clamp(520.0, 760.0);
         let modal_h = (screen.height() - 96.0).clamp(400.0, 580.0);
@@ -2499,7 +2514,7 @@ impl TypstStudioApp {
                     .map(|t| (t.id(), t.resolution_vec2()))
             });
 
-        egui::Area::new(Id::unique("typst_uni_preview_card"))
+        egui::Area::new(uni_card_id)
             .order(egui::Order::Tooltip)
             .fixed_pos(modal_pos)
             .show(ctx, |ui| {

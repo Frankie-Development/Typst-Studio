@@ -45,6 +45,9 @@ enum QuickInsert {
     Italic,
     Underline,
     Heading,
+    CaseTitle,
+    CaseUpper,
+    CaseLower,
     BulletList,
     NumberList,
     InlineCode,
@@ -235,6 +238,42 @@ impl TypstStudioApp {
                     };
                 }
 
+                let case_fmt_items = [
+                    ButtonGroupItem::icon(
+                        Icon::CaseSensitive,
+                        if is_es {
+                            "Capitalizar selección (Aa)"
+                        } else {
+                            "Title case selection (Aa)"
+                        },
+                    ),
+                    ButtonGroupItem::icon(
+                        Icon::CaseUpper,
+                        if is_es {
+                            "MAYÚSCULAS selección (AA)"
+                        } else {
+                            "UPPERCASE selection (AA)"
+                        },
+                    ),
+                    ButtonGroupItem::icon(
+                        Icon::CaseLower,
+                        if is_es {
+                            "minúsculas selección (aa)"
+                        } else {
+                            "lowercase selection (aa)"
+                        },
+                    ),
+                ];
+                if let ButtonGroupAction::Clicked(idx) =
+                    button_group_elevated(ui, pal, "ts_fmt_case_grp", &case_fmt_items, 28.0)
+                {
+                    quick_action = match idx {
+                        0 => Some(QuickInsert::CaseTitle),
+                        1 => Some(QuickInsert::CaseUpper),
+                        _ => Some(QuickInsert::CaseLower),
+                    };
+                }
+
                 let list_fmt_items = [
                     ButtonGroupItem::icon(
                         Icon::List,
@@ -310,9 +349,10 @@ impl TypstStudioApp {
         }
 
         let ed_id = code_editor_id("typst_main_code_editor");
-        if let Some(action) = quick_action {
-            let new_cursor =
-                apply_quick_insert(ui.ctx(), ed_id, &mut self.active_file_content, action);
+        if let Some(action) = quick_action
+            && let Some(new_cursor) =
+                apply_quick_insert(ui.ctx(), ed_id, &mut self.active_file_content, action)
+        {
             self.code_undo
                 .record(&self.active_file_content, Some(new_cursor), true);
             self.mark_active_file_modified();
@@ -690,12 +730,35 @@ impl TypstStudioApp {
     }
 }
 
+fn to_title_case(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut start_of_word = true;
+    for ch in input.chars() {
+        if ch.is_alphabetic() {
+            if start_of_word {
+                for uc in ch.to_uppercase() {
+                    out.push(uc);
+                }
+                start_of_word = false;
+            } else {
+                for lc in ch.to_lowercase() {
+                    out.push(lc);
+                }
+            }
+        } else {
+            out.push(ch);
+            start_of_word = !ch.is_alphanumeric() && ch != '\'' && ch != '’';
+        }
+    }
+    out
+}
+
 fn apply_quick_insert(
     ctx: &egui::Context,
     editor_id: Id,
     buf: &mut String,
     action: QuickInsert,
-) -> usize {
+) -> Option<usize> {
     let total_chars = buf.chars().count();
     let (sel_start, sel_end) = egui::TextEdit::load_state(ctx, editor_id)
         .and_then(|s| s.cursor.char_range())
@@ -709,6 +772,36 @@ fn apply_quick_insert(
     let b_start = char_to_byte_index(buf, sel_start);
     let b_end = char_to_byte_index(buf, sel_end);
     let selected = buf[b_start..b_end].to_string();
+
+    if matches!(
+        action,
+        QuickInsert::CaseTitle | QuickInsert::CaseUpper | QuickInsert::CaseLower
+    ) {
+        if selected.is_empty() {
+            return None;
+        }
+        let transformed = match action {
+            QuickInsert::CaseTitle => to_title_case(&selected),
+            QuickInsert::CaseUpper => selected.to_uppercase(),
+            QuickInsert::CaseLower => selected.to_lowercase(),
+            _ => unreachable!(),
+        };
+        if transformed == selected {
+            return None;
+        }
+        let new_len_chars = transformed.chars().count();
+        let new_end = sel_start + new_len_chars;
+        buf.replace_range(b_start..b_end, &transformed);
+        if let Some(mut state) = egui::TextEdit::load_state(ctx, editor_id) {
+            state.cursor.set_char_range(Some(CCursorRange::two(
+                CCursor::new(sel_start),
+                CCursor::new(new_end),
+            )));
+            state.store(ctx, editor_id);
+            ctx.memory_mut(|m| m.request_focus(editor_id));
+        }
+        return Some(new_end);
+    }
 
     let (replacement, cursor_offset_chars) = match action {
         QuickInsert::Bold => {
@@ -797,6 +890,7 @@ fn apply_quick_insert(
             let len = s.chars().count();
             (s, len)
         }
+        QuickInsert::CaseTitle | QuickInsert::CaseUpper | QuickInsert::CaseLower => unreachable!(),
     };
 
     buf.replace_range(b_start..b_end, &replacement);
@@ -809,7 +903,7 @@ fn apply_quick_insert(
         state.store(ctx, editor_id);
         ctx.memory_mut(|m| m.request_focus(editor_id));
     }
-    new_cursor
+    Some(new_cursor)
 }
 
 fn find_all_matches(text: &str, query: &str, case_sensitive: bool) -> Vec<(usize, usize)> {
