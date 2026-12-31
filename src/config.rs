@@ -1,8 +1,13 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use studio_ui::{
-    SidebarOverflowMode, StudioLang, ThemeSettings, WindowChromeStyle, WindowPlacement,
+    SidebarOverflowMode, StudioLang, ThemeSettings, UpdateInstallMode, WindowChromeStyle,
+    WindowPlacement,
 };
+
+fn default_update_install_mode() -> UpdateInstallMode {
+    UpdateInstallMode::BackgroundOnExit
+}
 
 fn default_split_ratio() -> f32 {
     0.50
@@ -38,6 +43,8 @@ pub struct AppConfig {
     pub last_account_id: Option<String>,
     #[serde(default)]
     pub last_project_id: Option<String>,
+    #[serde(default = "default_update_install_mode")]
+    pub update_install_mode: UpdateInstallMode,
 }
 
 impl Default for AppConfig {
@@ -55,6 +62,7 @@ impl Default for AppConfig {
             preview_page_mode: studio_ui::widgets::DocumentPreviewMode::Light,
             last_account_id: None,
             last_project_id: None,
+            update_install_mode: default_update_install_mode(),
         }
     }
 }

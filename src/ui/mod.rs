@@ -173,14 +173,16 @@ impl TypstStudioApp {
         let options_sidebar_compact = config.options_sidebar_compact;
         let code_undo = CodeUndoHistory::new(&active_file_content);
         let mut updater = AppUpdater::new(UpdaterConfig {
-            owner: "HeroZaGa-Studios".to_string(),
+            owner: "Frankie-Development".to_string(),
             repo: "Typst-Studio".to_string(),
             current_version: env!("CARGO_PKG_VERSION").to_string(),
             channel: UpdateChannel::Stable,
             snooze_hours: 24,
             show_modal_on_startup: true,
             state_file_path: AppConfig::updater_state_path(),
-        });
+        })
+        .with_repo_id(1_511_630_028)
+        .with_install_mode(config.update_install_mode);
         updater.start_background_check(&cc.egui_ctx, false);
 
         Self {
@@ -929,6 +931,7 @@ impl eframe::App for TypstStudioApp {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.save_active_file(false);
         self.config.save();
+        self.updater.apply_pending_on_exit();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
@@ -984,6 +987,13 @@ impl eframe::App for TypstStudioApp {
         }
 
         handle_window_resize_edges(&ctx);
+
+        if self
+            .updater
+            .render_startup_splash(ui, &pal, APP_TITLE, self.config.lang)
+        {
+            return;
+        }
 
         self.preview_viewport_rect = None;
         let mut body_rect_captured = Rect::NOTHING;

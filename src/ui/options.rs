@@ -4,7 +4,7 @@ use egui::{Align, Layout, RichText};
 use studio_ui::{
     options_section_header, render_appearance_section_localized, render_options_viewport, semibold,
     widgets::{accent_radio, paint_divider},
-    Icon, OptionsTabItem, StudioLang, ThemePalette, STUDIO_UI_VERSION,
+    Icon, OptionsTabItem, StudioLang, ThemePalette, UpdateInstallMode, STUDIO_UI_VERSION,
 };
 
 impl TypstStudioApp {
@@ -105,6 +105,52 @@ impl TypstStudioApp {
                     ui.add_space(8.0);
                     self.updater
                         .render_about_update_row(ui, ctx, pal, self.config.lang);
+                    ui.add_space(10.0);
+                    ui.label(
+                        RichText::new(if is_es {
+                            "Modo de actualización:"
+                        } else {
+                            "Update mode:"
+                        })
+                        .size(12.0)
+                        .color(pal.on_surface_muted),
+                    );
+                    ui.add_space(4.0);
+                    let modes = [
+                        (
+                            UpdateInstallMode::BackgroundOnExit,
+                            if is_es {
+                                "Segundo plano · instalar al cerrar (tipo VS Code)"
+                            } else {
+                                "Background · install on exit (VS Code style)"
+                            },
+                        ),
+                        (
+                            UpdateInstallMode::StartupSplash,
+                            if is_es {
+                                "Al iniciar · barra de progreso antes de abrir (tipo Steam)"
+                            } else {
+                                "On startup · progress splash before opening (Steam style)"
+                            },
+                        ),
+                        (
+                            UpdateInstallMode::Interactive,
+                            if is_es {
+                                "Manual · preguntar antes de descargar"
+                            } else {
+                                "Manual · ask before downloading"
+                            },
+                        ),
+                    ];
+                    for (mode, lbl) in modes {
+                        if accent_radio(ui, pal, self.config.update_install_mode == mode, lbl)
+                            .clicked()
+                        {
+                            self.config.update_install_mode = mode;
+                            self.updater.set_install_mode(mode);
+                            self.config.save();
+                        }
+                    }
                 }
             },
         );

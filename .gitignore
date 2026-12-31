@@ -1,5 +1,7 @@
 # Rust & Windows build
 /target/
+build/
+.gradle/
 **/*.rs.bk
 *.pdb
 
@@ -10,6 +12,13 @@
 *.appx
 *.cer
 *.pfx
+*.p12
+*.jks
+*.keystore
+*.pepk
+keystore.properties
+signing/
+local.properties
 
 # Secretos, credenciales y estado local
 .env
