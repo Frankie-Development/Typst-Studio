@@ -1,0 +1,53 @@
+name: Auto Release Rust
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Tipo de incremento SemVer"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - patch
+          - minor
+          - major
+      exact_version:
+        description: "Versión exacta opcional (ej. 1.0.0)"
+        required: false
+        default: ""
+        type: string
+      runner_target:
+        description: "Runner destino Windows (auto = salud -> windows-latest -> windows-2022 -> local)"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - windows-latest
+          - windows-2022
+          - local
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: Frankie-Development/workflows/.github/workflows/rust-release.yml@main
+    with:
+      app_name: "Typst Studio"
+      binary_name: "typst-studio"
+      artifact_prefix: "typst-studio"
+      inno_iss_path: "packaging/windows/installer.iss"
+      inno_arches: "x64,x86,arm64,universal"
+      portable_universal: true
+      portable_universal_arch: "x86"
+      bump: ${{ github.event.inputs.bump || 'auto' }}
+      exact_version: ${{ github.event.inputs.exact_version || '' }}
+      runner_target: ${{ github.event.inputs.runner_target || 'auto' }}
+    secrets:
+      RELEASES_REPO_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
