@@ -69,7 +69,7 @@
 
 <h1><a id="descarga"></a>Descarga</h1>
 
-<a href="https://github.com/Frankie-Development/Typst-Studio/releases/latest" target="_blank" rel="noopener noreferrer"><img src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/cozy/available/github_vector.svg" alt="Disponible en GitHub" height="56" /></a>
+<a href="https://github.com/Frankie-Development/Typst-Studio/releases/latest" target="_blank" rel="noopener noreferrer"><img src="https://cdn.jsdelivr.net/gh/JMcrafter26/badges@main/src/assets/supported/windows/cozy.svg" alt="Disponible en Windows" height="56" /></a>
 
 <br/>
 
