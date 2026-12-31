@@ -2,7 +2,7 @@
 
 <br/>
 
-<img src="images/icons/app/Github@4x.png" alt="Typst Studio icon" width="168" />
+<img src="assets/github/Github@4x.png" alt="Typst Studio icon" width="168" />
 
 # Typst Studio
 
