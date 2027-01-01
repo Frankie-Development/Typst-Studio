@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Procesamiento no destructivo de imágenes por archivo para `StudioWorld`.
 //!
 //! Transforma en memoria imágenes del proyecto (`.png`, `.jpg`, `.jpeg`, `.webp`) aplicando:

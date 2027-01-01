@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 pub mod image_fx;
 pub mod python_runner;
 pub mod universe;

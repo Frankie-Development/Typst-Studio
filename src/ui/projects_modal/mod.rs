@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 use crate::compiler::universe::{
     spawn_fetch_universe_templates, spawn_fetch_universe_thumb, spawn_prepare_universe_project,
     universe_thumb_path, UniverseInitResult, UniverseTemplate,

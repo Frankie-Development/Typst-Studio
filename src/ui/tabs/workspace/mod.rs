@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 pub(crate) mod editor;
 pub(crate) mod files;
 pub(crate) mod issues;

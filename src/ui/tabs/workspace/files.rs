@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 use crate::models::{ImageFxRule, ProjectFileEntry};
 use crate::ui::{TypstStudioApp, WorkspaceMode};
 use eframe::egui;

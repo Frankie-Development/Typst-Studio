@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 mod options;
 mod pdf_webview;
 mod projects_modal;

@@ -1,0 +1,41 @@
+Typst Studio
+Copyright (C) 2027 Frankie Technologies
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, version 3 of the License.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+================================================================================
+Third-Party Software Notices and Attributions
+================================================================================
+
+This project incorporates and links against the following third-party open-source
+components, each governed by its own respective license:
+
+1. Typst (typst, typst-kit, typst-layout, typst-pdf, typst-render, typst-svg, typst-syntax)
+   Copyright (C) The Typst Project Developers
+   License: Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+   Repository: https://github.com/typst/typst
+   Notice: Includes third-party attributions documented in the upstream Typst NOTICE file.
+
+2. egui / eframe
+   Copyright (C) Emil Ernerfeldt and contributors
+   License: MIT OR Apache-2.0
+   Repository: https://github.com/emilk/egui
+
+3. wry (WebView2 bindings)
+   Copyright (C) Tauri Programme within The Commons Conservancy
+   License: MIT OR Apache-2.0
+   Repository: https://github.com/tauri-apps/wry
+
+4. Rust Ecosystem Crates (anyhow, image, rfd, serde, serde_json)
+   License: MIT OR Apache-2.0
+   See Cargo.toml and Cargo.lock for exact versions and authorship.

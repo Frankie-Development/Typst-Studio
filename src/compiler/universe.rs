@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Cliente ligero para **Typst Universe** (`@preview/...`) apoyado en `typst-kit`:
 //! - Usa `UniversePackages` y `SystemDownloader` para obtener el índice oficial y cachearlo localmente.
 //! - Filtra y ordena paquetes con plantilla (`template`), manteniendo la última versión por paquete.

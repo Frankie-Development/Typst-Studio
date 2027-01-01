@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Sistema de versionado local estilo Git para proyectos de Typst Studio.
 //!
 //! Estructura en disco por proyecto (`accounts/<acc>/projects/<prj>/versions/`):

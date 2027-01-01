@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 use crate::storage::versions::{
     format_relative_time, FileChangeKind, ProjectVersionStore, VersionCommit, WorkingTreeStatus,
 };
