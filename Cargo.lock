@@ -123,7 +123,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee2b2e91eb5db869ce567ad25f44ac14e1e3d1017d9866214b4314c108909860"
 dependencies = [
  "cfg-if",
- "getrandom 0.3.4",
  "getrandom 0.4.4",
  "once_cell",
  "serde",
@@ -819,6 +818,7 @@ dependencies = [
 [[package]]
 name = "color-picker"
 version = "0.1.1"
+source = "git+https://github.com/Frankie-Devs/studio-crates.git?branch=main#13607dd17cb0532dc7bd3b88505d4756ecb00fb4"
 dependencies = [
  "egui",
 ]
@@ -1073,6 +1073,7 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 [[package]]
 name = "date-picker"
 version = "0.1.1"
+source = "git+https://github.com/Frankie-Devs/studio-crates.git?branch=main#13607dd17cb0532dc7bd3b88505d4756ecb00fb4"
 dependencies = [
  "egui",
 ]
@@ -4699,13 +4700,15 @@ dependencies = [
 [[package]]
 name = "studio-build"
 version = "0.2.0"
+source = "git+https://github.com/Frankie-Devs/studio-crates.git?branch=main#13607dd17cb0532dc7bd3b88505d4756ecb00fb4"
 dependencies = [
  "winresource",
 ]
 
 [[package]]
 name = "studio-ui"
-version = "0.45.1"
+version = "0.45.4"
+source = "git+https://github.com/Frankie-Devs/studio-crates.git?branch=main#13607dd17cb0532dc7bd3b88505d4756ecb00fb4"
 dependencies = [
  "color-picker",
  "date-picker",
@@ -4832,7 +4835,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix 1.1.7",
  "windows-sys 0.52.0",
@@ -7033,7 +7036,3 @@ dependencies = [
  "syn 3.0.10",
  "winnow 1.0.5",
 ]
-
-[[patch.unused]]
-name = "studio-winui"
-version = "0.1.0"
