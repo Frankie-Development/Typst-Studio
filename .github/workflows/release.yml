@@ -46,6 +46,7 @@ jobs:
       inno_arches: "x64,x86,arm64,universal"
       portable_universal: true
       portable_universal_arch: "x86"
+      timeout_minutes: 90
       bump: ${{ github.event.inputs.bump || 'auto' }}
       exact_version: ${{ github.event.inputs.exact_version || '' }}
       runner_target: ${{ github.event.inputs.runner_target || 'auto' }}
