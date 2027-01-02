@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 use crate::compiler::{DiagnosticSeverity, ExportFormat};
 use crate::ui::TypstStudioApp;
 use eframe::egui;
@@ -8,7 +10,7 @@ use egui::{
 use studio_ui::{
     card_frame, semibold,
     widgets::{
-        paint_divider, paint_spinner, paint_status_badge, preview_mode_button_group,
+        paint_circular_progress, paint_divider, paint_status_badge, preview_mode_button_group,
         split_accent_btn_ext, zoom_button_group_ext, ButtonGroupConfig, ButtonGroupPopupMode,
         PopupMode, SplitButtonAction, SplitMenuItem, ZoomButtonAction, ZoomFitMode,
     },
@@ -124,6 +126,8 @@ impl TypstStudioApp {
                     if !has_project {
                         // Sin badge de estado mientras no haya proyecto abierto
                     } else if !self.compiler_fonts_ready {
+                        let (sr, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
+                        paint_circular_progress(ui, pal, sr.center(), 5.5, 1.8, None);
                         paint_status_badge(
                             ui,
                             if is_es {
@@ -135,6 +139,8 @@ impl TypstStudioApp {
                             pal,
                         );
                     } else if self.preview_compiling {
+                        let (sr, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
+                        paint_circular_progress(ui, pal, sr.center(), 5.5, 1.8, None);
                         paint_status_badge(
                             ui,
                             if is_es {
@@ -347,8 +353,14 @@ impl TypstStudioApp {
                             let center = rect.center();
                             if !self.compiler_fonts_ready || self.preview_compiling {
                                 let spinner_center = Pos2::new(center.x, center.y - 16.0);
-                                paint_spinner(ui, spinner_center, 11.0, 2.2, pal.accent);
-                                ui.ctx().request_repaint();
+                                paint_circular_progress(
+                                    ui,
+                                    pal,
+                                    spinner_center,
+                                    12.0,
+                                    2.5,
+                                    None,
+                                );
 
                                 let elapsed_secs = self
                                     .compile_started_at
@@ -811,6 +823,7 @@ impl TypstStudioApp {
             if self
                 .compiler_worker
                 .send(crate::compiler::WorkerRequest::Export {
+                    engine: self.config.typst_engine,
                     root_dir,
                     main_file,
                     overrides,

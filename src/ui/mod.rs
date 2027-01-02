@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 mod options;
 mod pdf_webview;
 mod projects_modal;
@@ -50,6 +52,7 @@ pub(crate) enum WorkspaceMode {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum OptionsTab {
     Appearance,
+    Settings,
     About,
 }
 
@@ -132,7 +135,7 @@ impl TypstStudioApp {
 
         let compiler_worker = TypstWorker::spawn(cc.egui_ctx.clone());
 
-        let store = WorkspaceStore::default_location();
+        let store = WorkspaceStore::new(config.resolved_projects_dir());
         let _ = store.ensure_initialized();
         let accounts = store.load_accounts();
         let active_account_id = config
@@ -263,6 +266,44 @@ impl TypstStudioApp {
             self.store.load_account_index(&self.active_account_id)
         };
         self.templates = self.store.load_templates();
+    }
+
+    pub(crate) fn switch_projects_root(&mut self, new_root: std::path::PathBuf) {
+        self.save_active_file(false);
+        let new_store = WorkspaceStore::new(new_root);
+        if let Err(err) = new_store.ensure_initialized() {
+            self.toast.show(err.to_string(), ToastKind::Error);
+            return;
+        }
+        self.store = new_store;
+        self.active_project_id = None;
+        self.active_project_name = if self.config.lang == StudioLang::Es {
+            "Sin proyecto"
+        } else {
+            "No project"
+        }
+        .to_string();
+        self.active_file_name.clear();
+        self.active_file_content.clear();
+        self.active_file_dirty = false;
+        self.preview_svgs.clear();
+        self.preview_svg_seq = self.preview_svg_seq.wrapping_add(1);
+        self.preview_textures.clear();
+        self.preview_dark_textures.clear();
+        self.preview_invert_textures.clear();
+        self.diagnostics.clear();
+        self.outline_items.clear();
+        self.issues_count = 0;
+        self.projects_modal.current_folder_id = None;
+        self.reload_workspace_data();
+        self.toast.show(
+            if self.config.lang == StudioLang::Es {
+                format!("Ubicación de proyectos actualizada: {}", self.store.root().display())
+            } else {
+                format!("Projects folder updated: {}", self.store.root().display())
+            },
+            ToastKind::Success,
+        );
     }
 
     pub(crate) fn open_project(&mut self, project_id: &str) {
@@ -535,6 +576,7 @@ impl TypstStudioApp {
             .compiler_worker
             .send(WorkerRequest::CompilePreview {
                 seq: self.compile_seq,
+                engine: self.config.typst_engine,
                 root_dir,
                 main_file: main_file.clone(),
                 overrides,

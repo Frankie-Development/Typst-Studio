@@ -1,9 +1,10 @@
 [package]
 name = "typst-studio"
-version = "0.19.1"
+version = "1.0.0"
 edition = "2024"
 description = "Typst Studio — Editor nativo de Typst en tiempo real (HeroZaGa Studios)"
 authors = ["Frankie Technologies"]
+license = "GPL-3.0-only"
 
 [package.metadata.winres]
 ProductName = "Typst Studio"
@@ -17,6 +18,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 rfd = "0.15"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 studio-ui = { git = "https://github.com/Frankie-Devs/studio-crates.git", branch = "main" }
 typst = "0.15.1"
 typst-kit = { version = "0.15.1", features = ["scan-fonts", "embedded-fonts", "datetime", "system-packages", "system-downloader"] }
@@ -25,6 +27,15 @@ typst-pdf = "0.15.1"
 typst-render = "0.15.1"
 typst-svg = "0.15.1"
 typst-syntax = "0.15.1"
+
+# Fork de HectorZaGa (rama image-blend-modes) embebido en paralelo
+typst-fork = { package = "typst", git = "https://github.com/HectorZaGa/typst.git", branch = "image-blend-modes" }
+typst-kit-fork = { package = "typst-kit", git = "https://github.com/HectorZaGa/typst.git", branch = "image-blend-modes", features = ["scan-fonts", "embedded-fonts", "datetime", "system-packages", "system-downloader"] }
+typst-layout-fork = { package = "typst-layout", git = "https://github.com/HectorZaGa/typst.git", branch = "image-blend-modes" }
+typst-pdf-fork = { package = "typst-pdf", git = "https://github.com/HectorZaGa/typst.git", branch = "image-blend-modes" }
+typst-render-fork = { package = "typst-render", git = "https://github.com/HectorZaGa/typst.git", branch = "image-blend-modes" }
+typst-svg-fork = { package = "typst-svg", git = "https://github.com/HectorZaGa/typst.git", branch = "image-blend-modes" }
+typst-syntax-fork = { package = "typst-syntax", git = "https://github.com/HectorZaGa/typst.git", branch = "image-blend-modes" }
 
 [target.'cfg(windows)'.dependencies]
 wry = { version = "0.58", default-features = false }

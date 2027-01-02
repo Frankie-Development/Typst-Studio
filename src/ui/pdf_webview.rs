@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Visor vectorial WebView2 (SVG nativo) para la vista previa de Typst Studio,
 //! modelado sobre el visor vectorial de RenderCV Studio:
 //! - Renderizado SVG 100% vectorial y nítido a cualquier nivel de zoom (25% – 400%).

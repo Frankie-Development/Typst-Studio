@@ -192,6 +192,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "arbitrary"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
+dependencies = [
+ "derive_arbitrary",
+]
+
+[[package]]
 name = "arboard"
 version = "3.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -207,7 +216,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
  "x11rb",
 ]
 
@@ -807,6 +816,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex"
+version = "0.3.0"
+source = "git+https://github.com/typst/codex?rev=2e43ab9#2e43ab90079cf9f9fa670d421c8c38233143b376"
+dependencies = [
+ "chinese-number",
+ "icu_properties",
+]
+
+[[package]]
 name = "color"
 version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -818,7 +836,6 @@ dependencies = [
 [[package]]
 name = "color-picker"
 version = "0.1.1"
-source = "git+https://github.com/Frankie-Devs/studio-crates.git?branch=main#13607dd17cb0532dc7bd3b88505d4756ecb00fb4"
 dependencies = [
  "egui",
 ]
@@ -1073,7 +1090,6 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 [[package]]
 name = "date-picker"
 version = "0.1.1"
-source = "git+https://github.com/Frankie-Devs/studio-crates.git?branch=main#13607dd17cb0532dc7bd3b88505d4756ecb00fb4"
 dependencies = [
  "egui",
 ]
@@ -1083,6 +1099,17 @@ name = "deranged"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
+
+[[package]]
+name = "derive_arbitrary"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1b034bd7d5f032402a2479444dcc6f74e36a03f31854d41680fb240ef682a1ac"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
 
 [[package]]
 name = "derive_more"
@@ -1451,7 +1478,7 @@ dependencies = [
  "emath",
  "epaint_default_fonts",
  "font-types 0.12.7",
- "harfrust",
+ "harfrust 0.15.0",
  "log",
  "nohash-hasher",
  "parking_lot",
@@ -1484,7 +1511,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1559,6 +1586,12 @@ name = "fearless_simd"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b97b65636e5b9ef369943878ac74335ba1c55c1cb6adbf1e2c293c624248d693"
+
+[[package]]
+name = "fearless_simd"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e0f5f895dac0865bc235f1364793899569a7db538137f1024dccea56bf41c78d"
 
 [[package]]
 name = "fearless_simd"
@@ -1918,7 +1951,23 @@ dependencies = [
  "png",
  "skrifa 0.42.1",
  "smallvec",
- "vello_common 0.0.9",
+ "vello_common 0.0.9 (registry+https://github.com/rust-lang/crates.io-index)",
+]
+
+[[package]]
+name = "glifo"
+version = "0.1.1"
+source = "git+https://github.com/linebender/vello?rev=dc23e93841d20060743e490ef49c1e0d0d22cf40#dc23e93841d20060743e490ef49c1e0d0d22cf40"
+dependencies = [
+ "bytemuck",
+ "foldhash",
+ "hashbrown",
+ "log",
+ "peniko",
+ "png",
+ "skrifa 0.43.2",
+ "smallvec",
+ "vello_common 0.0.9 (git+https://github.com/linebender/vello?rev=dc23e93841d20060743e490ef49c1e0d0d22cf40)",
 ]
 
 [[package]]
@@ -2025,6 +2074,18 @@ dependencies = [
 
 [[package]]
 name = "harfrust"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c03d949a14aa089bbb282f7dd76a498a7f684428e4257202efc119ec010376f9"
+dependencies = [
+ "bitflags 2.13.2",
+ "bytemuck",
+ "read-fonts 0.41.0",
+ "smallvec",
+]
+
+[[package]]
+name = "harfrust"
 version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "865dcc4105d51c323d8fedbb2d75b5e9c8ecddf5613f74c82f851d0afbc97114"
@@ -2070,12 +2131,27 @@ dependencies = [
 
 [[package]]
 name = "hayro"
+version = "0.7.0"
+source = "git+https://github.com/LaurenzV/hayro?rev=a728f7cb6826c1e167973b8fd71867ebb4cf39af#a728f7cb6826c1e167973b8fd71867ebb4cf39af"
+dependencies = [
+ "bytemuck",
+ "fearless_simd 0.6.0",
+ "hayro-interpret 0.7.0 (git+https://github.com/LaurenzV/hayro?rev=a728f7cb6826c1e167973b8fd71867ebb4cf39af)",
+ "image",
+ "kurbo",
+ "pic-scale",
+ "rustc-hash",
+ "vello_cpu 0.0.9",
+]
+
+[[package]]
+name = "hayro"
 version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c4caa128ab87fd48ffb7490617cf93f77f606820dffbc9fd9ef6ab0ed077f56d"
 dependencies = [
  "bytemuck",
- "hayro-interpret",
+ "hayro-interpret 0.7.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "image",
  "kurbo",
  "pic-scale",
@@ -2090,9 +2166,22 @@ checksum = "9f4d0e94ddd48749f06bbe4e5389fb9799a0c45bcaf00495042076ef05e3241a"
 
 [[package]]
 name = "hayro-ccitt"
+version = "0.3.0"
+source = "git+https://github.com/LaurenzV/hayro?rev=a728f7cb6826c1e167973b8fd71867ebb4cf39af#a728f7cb6826c1e167973b8fd71867ebb4cf39af"
+
+[[package]]
+name = "hayro-ccitt"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2866f0d976e76497480b853d5e258dab6e4b89ecfe991124e08f15dfa8fd03ad"
+
+[[package]]
+name = "hayro-cmap"
+version = "0.1.0"
+source = "git+https://github.com/LaurenzV/hayro?rev=a728f7cb6826c1e167973b8fd71867ebb4cf39af#a728f7cb6826c1e167973b8fd71867ebb4cf39af"
+dependencies = [
+ "hayro-postscript 0.1.0",
+]
 
 [[package]]
 name = "hayro-cmap"
@@ -2100,7 +2189,7 @@ version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06be914cba56425c59b792fcfbb8af6ffa1e9c75c8bdb0fbca56037459c182e3"
 dependencies = [
- "hayro-postscript",
+ "hayro-postscript 0.2.0",
 ]
 
 [[package]]
@@ -2110,8 +2199,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2613d0406898995042d0794c4245b2f2fba1246490c8ac593769bba6551129d"
 dependencies = [
  "bitflags 2.13.2",
- "hayro-cmap",
- "hayro-syntax",
+ "hayro-cmap 0.1.2",
+ "hayro-syntax 0.7.2 (registry+https://github.com/rust-lang/crates.io-index)",
  "kurbo",
  "moxcms",
  "phf 0.13.1",
@@ -2120,6 +2209,33 @@ dependencies = [
  "skrifa 0.42.1",
  "smallvec",
  "yoke",
+]
+
+[[package]]
+name = "hayro-interpret"
+version = "0.7.0"
+source = "git+https://github.com/LaurenzV/hayro?rev=a728f7cb6826c1e167973b8fd71867ebb4cf39af#a728f7cb6826c1e167973b8fd71867ebb4cf39af"
+dependencies = [
+ "bitflags 2.13.2",
+ "hayro-cmap 0.1.0",
+ "hayro-syntax 0.7.2 (git+https://github.com/LaurenzV/hayro?rev=a728f7cb6826c1e167973b8fd71867ebb4cf39af)",
+ "kurbo",
+ "moxcms",
+ "phf 0.13.1",
+ "rustc-hash",
+ "siphasher",
+ "skrifa 0.46.2",
+ "smallvec",
+ "yoke",
+]
+
+[[package]]
+name = "hayro-jbig2"
+version = "0.3.0"
+source = "git+https://github.com/LaurenzV/hayro?rev=a728f7cb6826c1e167973b8fd71867ebb4cf39af#a728f7cb6826c1e167973b8fd71867ebb4cf39af"
+dependencies = [
+ "fearless_simd 0.6.0",
+ "hayro-ccitt 0.3.0 (git+https://github.com/LaurenzV/hayro?rev=a728f7cb6826c1e167973b8fd71867ebb4cf39af)",
 ]
 
 [[package]]
@@ -2142,6 +2258,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "hayro-jpeg2000"
+version = "0.4.0"
+source = "git+https://github.com/LaurenzV/hayro?rev=a728f7cb6826c1e167973b8fd71867ebb4cf39af#a728f7cb6826c1e167973b8fd71867ebb4cf39af"
+dependencies = [
+ "fearless_simd 0.6.0",
+]
+
+[[package]]
+name = "hayro-postscript"
+version = "0.1.0"
+source = "git+https://github.com/LaurenzV/hayro?rev=a728f7cb6826c1e167973b8fd71867ebb4cf39af#a728f7cb6826c1e167973b8fd71867ebb4cf39af"
+
+[[package]]
 name = "hayro-postscript"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2154,9 +2283,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7434c89e920d84e077214a29e69b462a6518754610f732f1124af3948410cb8c"
 dependencies = [
  "base64 0.22.1",
- "hayro-interpret",
+ "hayro-interpret 0.7.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "image",
  "kurbo",
+ "siphasher",
+ "xmlwriter",
+]
+
+[[package]]
+name = "hayro-svg"
+version = "0.7.0"
+source = "git+https://github.com/LaurenzV/hayro?rev=a728f7cb6826c1e167973b8fd71867ebb4cf39af#a728f7cb6826c1e167973b8fd71867ebb4cf39af"
+dependencies = [
+ "base64 0.22.1",
+ "hayro-interpret 0.7.0 (git+https://github.com/LaurenzV/hayro?rev=a728f7cb6826c1e167973b8fd71867ebb4cf39af)",
+ "image",
+ "kurbo",
+ "rustc-hash",
  "siphasher",
  "xmlwriter",
 ]
@@ -2168,9 +2311,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0edeafd70aa2db743de8ede8637d07ec87db05efe69cde371d03f1b185fcef27"
 dependencies = [
  "flate2",
- "hayro-ccitt 0.3.0",
- "hayro-jbig2",
- "hayro-jpeg2000",
+ "hayro-ccitt 0.3.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "hayro-jbig2 0.3.1",
+ "hayro-jpeg2000 0.3.5",
+ "memchr",
+ "rustc-hash",
+ "smallvec",
+ "zune-jpeg",
+]
+
+[[package]]
+name = "hayro-syntax"
+version = "0.7.2"
+source = "git+https://github.com/LaurenzV/hayro?rev=a728f7cb6826c1e167973b8fd71867ebb4cf39af#a728f7cb6826c1e167973b8fd71867ebb4cf39af"
+dependencies = [
+ "flate2",
+ "hayro-ccitt 0.3.0 (git+https://github.com/LaurenzV/hayro?rev=a728f7cb6826c1e167973b8fd71867ebb4cf39af)",
+ "hayro-jbig2 0.3.0",
+ "hayro-jpeg2000 0.4.0",
  "memchr",
  "rustc-hash",
  "smallvec",
@@ -2184,8 +2342,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a0b3db92c4917aad24ff30d61413a9a7509ae88b27aee1ae34eff881e1d2723a"
 dependencies = [
  "flate2",
- "hayro-syntax",
- "pdf-writer",
+ "hayro-syntax 0.7.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "pdf-writer 0.15.0 (registry+https://github.com/rust-lang/crates.io-index)",
+]
+
+[[package]]
+name = "hayro-write"
+version = "0.7.0"
+source = "git+https://github.com/LaurenzV/hayro?rev=a728f7cb6826c1e167973b8fd71867ebb4cf39af#a728f7cb6826c1e167973b8fd71867ebb4cf39af"
+dependencies = [
+ "flate2",
+ "hayro-syntax 0.7.2 (git+https://github.com/LaurenzV/hayro?rev=a728f7cb6826c1e167973b8fd71867ebb4cf39af)",
+ "pdf-writer 0.15.0 (git+https://github.com/typst/pdf-writer?rev=fdf090125f1e7209fa630c4ca1f5f29910c87c93)",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -2680,11 +2849,11 @@ dependencies = [
  "flate2",
  "float-cmp",
  "gif",
- "hayro-write",
+ "hayro-write 0.7.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "image-webp",
  "imagesize 0.14.0",
  "indexmap",
- "pdf-writer",
+ "pdf-writer 0.15.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "png",
  "rayon",
  "rustc-hash",
@@ -2694,7 +2863,39 @@ dependencies = [
  "smallvec",
  "subsetter",
  "tiny-skia-path",
- "xmp-writer",
+ "xmp-writer 0.3.4",
+ "yoke",
+ "zune-jpeg",
+]
+
+[[package]]
+name = "krilla"
+version = "0.8.2"
+source = "git+https://github.com/LaurenzV/krilla?rev=09cd8eb1c527f1b4afbe145e40288f8d59b4529c#09cd8eb1c527f1b4afbe145e40288f8d59b4529c"
+dependencies = [
+ "base64 0.22.1",
+ "bumpalo",
+ "comemo",
+ "crc32fast",
+ "flate2",
+ "float-cmp",
+ "gif",
+ "harfrust 0.12.0",
+ "hayro-write 0.7.0 (git+https://github.com/LaurenzV/hayro?rev=a728f7cb6826c1e167973b8fd71867ebb4cf39af)",
+ "image-webp",
+ "imagesize 0.14.0",
+ "indexmap",
+ "pdf-writer 0.15.0 (git+https://github.com/typst/pdf-writer?rev=fdf090125f1e7209fa630c4ca1f5f29910c87c93)",
+ "png",
+ "rayon",
+ "rustc-hash",
+ "siphasher",
+ "skrifa 0.44.0",
+ "smallvec",
+ "subsetter",
+ "tiny-skia-path",
+ "xmlwriter",
+ "xmp-writer 0.3.3",
  "yoke",
  "zune-jpeg",
 ]
@@ -2707,9 +2908,24 @@ checksum = "1237d7c37b16ca9fbc2e72dde13a10d321f9a44aceee35c062bc0a43bfc7ce16"
 dependencies = [
  "flate2",
  "fontdb",
- "krilla",
+ "krilla 0.8.2 (registry+https://github.com/rust-lang/crates.io-index)",
  "resvg 0.47.0",
  "skrifa 0.42.1",
+ "smallvec",
+ "tiny-skia",
+ "usvg 0.47.0",
+]
+
+[[package]]
+name = "krilla-svg"
+version = "0.8.1"
+source = "git+https://github.com/LaurenzV/krilla?rev=09cd8eb1c527f1b4afbe145e40288f8d59b4529c#09cd8eb1c527f1b4afbe145e40288f8d59b4529c"
+dependencies = [
+ "flate2",
+ "fontdb",
+ "krilla 0.8.2 (git+https://github.com/LaurenzV/krilla?rev=09cd8eb1c527f1b4afbe145e40288f8d59b4529c)",
+ "resvg 0.47.0",
+ "skrifa 0.44.0",
  "smallvec",
  "tiny-skia",
  "usvg 0.47.0",
@@ -3507,6 +3723,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdf-writer"
+version = "0.15.0"
+source = "git+https://github.com/typst/pdf-writer?rev=fdf090125f1e7209fa630c4ca1f5f29910c87c93#fdf090125f1e7209fa630c4ca1f5f29910c87c93"
+dependencies = [
+ "bitflags 2.13.2",
+ "itoa",
+ "memchr",
+ "ryu",
+]
+
+[[package]]
 name = "peniko"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3997,6 +4224,39 @@ checksum = "c4ed38b89c2c77ff968c524145ad65fb010f38af5c7a224b53b81d47ac2daa81"
 dependencies = [
  "bytemuck",
  "font-types 0.11.3",
+]
+
+[[package]]
+name = "read-fonts"
+version = "0.40.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "487889119a5f19ff7c0a20637196bdc76b9f54ebec17e3588b5d75e4999f8773"
+dependencies = [
+ "bytemuck",
+ "font-types 0.12.7",
+ "once_cell",
+]
+
+[[package]]
+name = "read-fonts"
+version = "0.41.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "046a7d674daf459825b32f5062056d6882db0d2f5a479fbd76ccfc870ac18709"
+dependencies = [
+ "bytemuck",
+ "font-types 0.12.7",
+ "once_cell",
+]
+
+[[package]]
+name = "read-fonts"
+version = "0.43.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "005c8acf251756c478b0bf402885bfd88a1476020c4c7e6060edc1aa68da38ea"
+dependencies = [
+ "bytemuck",
+ "font-types 0.12.7",
+ "once_cell",
 ]
 
 [[package]]
@@ -4508,6 +4768,36 @@ dependencies = [
 
 [[package]]
 name = "skrifa"
+version = "0.43.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4cbe997d0f2480442d727488fbe2150779114cbe480ecdbadef58b33e0318ffb"
+dependencies = [
+ "bytemuck",
+ "read-fonts 0.40.2",
+]
+
+[[package]]
+name = "skrifa"
+version = "0.44.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "819ab7d62b1d3e72d9d9dea5650bac30424f9111364bb94928dbf5ecad1baa68"
+dependencies = [
+ "bytemuck",
+ "read-fonts 0.41.0",
+]
+
+[[package]]
+name = "skrifa"
+version = "0.46.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d4febebda507fb889c545a37a135517769d1391941013561292897961d1887d6"
+dependencies = [
+ "bytemuck",
+ "read-fonts 0.43.3",
+]
+
+[[package]]
+name = "skrifa"
 version = "0.49.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a7459fb60888ad9a5f367dd293fa2fb9df142cb451aa6bfd6cd66a7d6a9b739d"
@@ -4700,15 +4990,13 @@ dependencies = [
 [[package]]
 name = "studio-build"
 version = "0.2.0"
-source = "git+https://github.com/Frankie-Devs/studio-crates.git?branch=main#13607dd17cb0532dc7bd3b88505d4756ecb00fb4"
 dependencies = [
  "winresource",
 ]
 
 [[package]]
 name = "studio-ui"
-version = "0.45.4"
-source = "git+https://github.com/Frankie-Devs/studio-crates.git?branch=main#13607dd17cb0532dc7bd3b88505d4756ecb00fb4"
+version = "0.47.1"
 dependencies = [
  "color-picker",
  "date-picker",
@@ -4838,7 +5126,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix 1.1.7",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5148,6 +5436,25 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 [[package]]
 name = "typst"
 version = "0.15.1"
+dependencies = [
+ "arrayvec",
+ "comemo",
+ "ecow",
+ "rustc-hash",
+ "typst-eval 0.15.1",
+ "typst-html 0.15.1",
+ "typst-layout 0.15.1",
+ "typst-library 0.15.1",
+ "typst-macros 0.15.1",
+ "typst-realize 0.15.1",
+ "typst-syntax 0.15.1",
+ "typst-timing 0.15.1",
+ "typst-utils 0.15.1",
+]
+
+[[package]]
+name = "typst"
+version = "0.15.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d1cb79435d128de5d5443a058a983f6dcc16738760fa55ed703762bc278b1fd3"
 dependencies = [
@@ -5155,15 +5462,15 @@ dependencies = [
  "comemo",
  "ecow",
  "rustc-hash",
- "typst-eval",
- "typst-html",
- "typst-layout",
- "typst-library",
- "typst-macros",
- "typst-realize",
- "typst-syntax",
- "typst-timing",
- "typst-utils",
+ "typst-eval 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-html 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-layout 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-library 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-macros 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-realize 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-syntax 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-timing 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-utils 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
 ]
 
 [[package]]
@@ -5173,6 +5480,32 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bcee505dac6702dd1c5e65aa2e94a6179d19ee09e2e5637d7313db91765dc4e0"
 dependencies = [
  "bitflags 2.13.2",
+]
+
+[[package]]
+name = "typst-assets"
+version = "0.15.1"
+source = "git+https://github.com/typst/typst-assets?rev=94dcb99#94dcb990edb36311ef85162baa26e4a8205e0bf0"
+dependencies = [
+ "bitflags 2.13.2",
+]
+
+[[package]]
+name = "typst-eval"
+version = "0.15.1"
+dependencies = [
+ "comemo",
+ "ecow",
+ "indexmap",
+ "rustc-hash",
+ "stacker",
+ "toml 0.8.23",
+ "typst-library 0.15.1",
+ "typst-macros 0.15.1",
+ "typst-syntax 0.15.1",
+ "typst-timing 0.15.1",
+ "typst-utils 0.15.1",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -5187,12 +5520,33 @@ dependencies = [
  "rustc-hash",
  "stacker",
  "toml 0.8.23",
- "typst-library",
- "typst-macros",
- "typst-syntax",
- "typst-timing",
- "typst-utils",
+ "typst-library 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-macros 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-syntax 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-timing 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-utils 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "typst-html"
+version = "0.15.1"
+dependencies = [
+ "az",
+ "bumpalo",
+ "comemo",
+ "ecow",
+ "palette",
+ "rustc-hash",
+ "time",
+ "typst-assets 0.15.1 (git+https://github.com/typst/typst-assets?rev=94dcb99)",
+ "typst-library 0.15.1",
+ "typst-macros 0.15.1",
+ "typst-svg 0.15.1",
+ "typst-syntax 0.15.1",
+ "typst-timing 0.15.1",
+ "typst-utils 0.15.1",
+ "unicode-math-class",
 ]
 
 [[package]]
@@ -5208,14 +5562,42 @@ dependencies = [
  "palette",
  "rustc-hash",
  "time",
- "typst-assets",
- "typst-library",
- "typst-macros",
- "typst-svg",
- "typst-syntax",
- "typst-timing",
- "typst-utils",
+ "typst-assets 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-library 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-macros 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-svg 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-syntax 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-timing 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-utils 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
  "unicode-math-class",
+]
+
+[[package]]
+name = "typst-kit"
+version = "0.15.1"
+dependencies = [
+ "chrono",
+ "dirs 6.0.0",
+ "ecow",
+ "env_proxy",
+ "fastrand",
+ "flate2",
+ "fontdb",
+ "native-tls",
+ "once_cell",
+ "openssl",
+ "parking_lot",
+ "rustc-hash",
+ "serde",
+ "serde_json",
+ "tar",
+ "typst-assets 0.15.1 (git+https://github.com/typst/typst-assets?rev=94dcb99)",
+ "typst-library 0.15.1",
+ "typst-syntax 0.15.1",
+ "typst-timing 0.15.1",
+ "typst-utils 0.15.1",
+ "ureq",
+ "url",
 ]
 
 [[package]]
@@ -5239,11 +5621,11 @@ dependencies = [
  "serde",
  "serde_json",
  "tar",
- "typst-assets",
- "typst-library",
- "typst-syntax",
- "typst-timing",
- "typst-utils",
+ "typst-assets 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-library 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-syntax 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-timing 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-utils 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
  "ureq",
  "url",
 ]
@@ -5251,12 +5633,10 @@ dependencies = [
 [[package]]
 name = "typst-layout"
 version = "0.15.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1916c407baf8f8815e5d50030eed6d5ac6a0702d927b3c156e38db7a618499e2"
 dependencies = [
  "az",
  "bumpalo",
- "codex",
+ "codex 0.3.0 (git+https://github.com/typst/codex?rev=2e43ab9)",
  "comemo",
  "ecow",
  "either",
@@ -5272,12 +5652,48 @@ dependencies = [
  "rustybuzz",
  "smallvec",
  "ttf-parser",
- "typst-assets",
- "typst-library",
- "typst-macros",
- "typst-syntax",
- "typst-timing",
- "typst-utils",
+ "typst-assets 0.15.1 (git+https://github.com/typst/typst-assets?rev=94dcb99)",
+ "typst-library 0.15.1",
+ "typst-macros 0.15.1",
+ "typst-syntax 0.15.1",
+ "typst-timing 0.15.1",
+ "typst-utils 0.15.1",
+ "unicode-bidi",
+ "unicode-math-class",
+ "unicode-script",
+ "unicode-segmentation",
+]
+
+[[package]]
+name = "typst-layout"
+version = "0.15.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1916c407baf8f8815e5d50030eed6d5ac6a0702d927b3c156e38db7a618499e2"
+dependencies = [
+ "az",
+ "bumpalo",
+ "codex 0.3.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "comemo",
+ "ecow",
+ "either",
+ "hypher",
+ "icu_properties",
+ "icu_provider",
+ "icu_provider_blob",
+ "icu_segmenter",
+ "kurbo",
+ "libm",
+ "memchr",
+ "rustc-hash",
+ "rustybuzz",
+ "smallvec",
+ "ttf-parser",
+ "typst-assets 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-library 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-macros 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-syntax 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-timing 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-utils 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
  "unicode-bidi",
  "unicode-math-class",
  "unicode-script",
@@ -5287,15 +5703,13 @@ dependencies = [
 [[package]]
 name = "typst-library"
 version = "0.15.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "12becd02464849f1507f3c4ef3f401a4d28d5938cc74b6acc6f1d703458bf393"
 dependencies = [
  "arrayvec",
  "az",
  "bitflags 2.13.2",
  "bumpalo",
  "ciborium",
- "codex",
+ "codex 0.3.0 (git+https://github.com/typst/codex?rev=2e43ab9)",
  "comemo",
  "csv",
  "ecow",
@@ -5304,7 +5718,8 @@ dependencies = [
  "fontdb",
  "glidesort",
  "hayagriva",
- "hayro-syntax",
+ "hayro-syntax 0.7.2 (git+https://github.com/LaurenzV/hayro?rev=a728f7cb6826c1e167973b8fd71867ebb4cf39af)",
+ "icu_collator",
  "icu_properties",
  "image",
  "indexmap",
@@ -5336,11 +5751,11 @@ dependencies = [
  "ttf-parser",
  "two-face",
  "typed-arena",
- "typst-assets",
- "typst-macros",
- "typst-syntax",
- "typst-timing",
- "typst-utils",
+ "typst-assets 0.15.1 (git+https://github.com/typst/typst-assets?rev=94dcb99)",
+ "typst-macros 0.15.1",
+ "typst-syntax 0.15.1",
+ "typst-timing 0.15.1",
+ "typst-utils 0.15.1",
  "unicode-math-class",
  "unicode-normalization",
  "unicode-segmentation",
@@ -5349,6 +5764,83 @@ dependencies = [
  "utf8_iter",
  "wasmi",
  "xmlwriter",
+]
+
+[[package]]
+name = "typst-library"
+version = "0.15.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "12becd02464849f1507f3c4ef3f401a4d28d5938cc74b6acc6f1d703458bf393"
+dependencies = [
+ "arrayvec",
+ "az",
+ "bitflags 2.13.2",
+ "bumpalo",
+ "ciborium",
+ "codex 0.3.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "comemo",
+ "csv",
+ "ecow",
+ "either",
+ "flate2",
+ "fontdb",
+ "glidesort",
+ "hayagriva",
+ "hayro-syntax 0.7.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "icu_properties",
+ "image",
+ "indexmap",
+ "kamadak-exif",
+ "kurbo",
+ "libm",
+ "lipsum",
+ "memchr",
+ "moxcms",
+ "palette",
+ "percent-encoding",
+ "phf 0.13.1",
+ "png",
+ "rayon",
+ "regex",
+ "regex-syntax",
+ "roxmltree",
+ "rust_decimal",
+ "rustc-hash",
+ "rustybuzz",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "siphasher",
+ "smallvec",
+ "syntect",
+ "time",
+ "toml 0.8.23",
+ "ttf-parser",
+ "two-face",
+ "typed-arena",
+ "typst-assets 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-macros 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-syntax 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-timing 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-utils 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "unicode-math-class",
+ "unicode-normalization",
+ "unicode-segmentation",
+ "unscanny",
+ "usvg 0.47.0",
+ "utf8_iter",
+ "wasmi",
+ "xmlwriter",
+]
+
+[[package]]
+name = "typst-macros"
+version = "0.15.1"
+dependencies = [
+ "heck",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -5366,30 +5858,75 @@ dependencies = [
 [[package]]
 name = "typst-pdf"
 version = "0.15.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3aef841ff3e606542f3057ce5dd0ff264d53a439e00ed4a91ec00ec8568b3b7f"
 dependencies = [
  "az",
  "bytemuck",
- "codex",
+ "codex 0.3.0 (git+https://github.com/typst/codex?rev=2e43ab9)",
  "comemo",
  "ecow",
  "flate2",
  "image",
  "indexmap",
  "infer",
- "krilla",
- "krilla-svg",
+ "krilla 0.8.2 (git+https://github.com/LaurenzV/krilla?rev=09cd8eb1c527f1b4afbe145e40288f8d59b4529c)",
+ "krilla-svg 0.8.1 (git+https://github.com/LaurenzV/krilla?rev=09cd8eb1c527f1b4afbe145e40288f8d59b4529c)",
  "rustc-hash",
  "serde",
  "smallvec",
- "typst-assets",
- "typst-layout",
- "typst-library",
- "typst-macros",
- "typst-syntax",
- "typst-timing",
- "typst-utils",
+ "typst-assets 0.15.1 (git+https://github.com/typst/typst-assets?rev=94dcb99)",
+ "typst-layout 0.15.1",
+ "typst-library 0.15.1",
+ "typst-macros 0.15.1",
+ "typst-syntax 0.15.1",
+ "typst-timing 0.15.1",
+ "typst-utils 0.15.1",
+]
+
+[[package]]
+name = "typst-pdf"
+version = "0.15.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3aef841ff3e606542f3057ce5dd0ff264d53a439e00ed4a91ec00ec8568b3b7f"
+dependencies = [
+ "az",
+ "bytemuck",
+ "codex 0.3.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "comemo",
+ "ecow",
+ "flate2",
+ "image",
+ "indexmap",
+ "infer",
+ "krilla 0.8.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "krilla-svg 0.8.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "rustc-hash",
+ "serde",
+ "smallvec",
+ "typst-assets 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-layout 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-library 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-macros 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-syntax 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-timing 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-utils 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+]
+
+[[package]]
+name = "typst-realize"
+version = "0.15.1"
+dependencies = [
+ "arrayvec",
+ "bumpalo",
+ "codex 0.3.0 (git+https://github.com/typst/codex?rev=2e43ab9)",
+ "comemo",
+ "ecow",
+ "regex",
+ "typst-html 0.15.1",
+ "typst-library 0.15.1",
+ "typst-macros 0.15.1",
+ "typst-syntax 0.15.1",
+ "typst-timing 0.15.1",
+ "typst-utils 0.15.1",
 ]
 
 [[package]]
@@ -5403,12 +5940,34 @@ dependencies = [
  "comemo",
  "ecow",
  "regex",
- "typst-html",
- "typst-library",
- "typst-macros",
- "typst-syntax",
- "typst-timing",
- "typst-utils",
+ "typst-html 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-library 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-macros 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-syntax 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-timing 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-utils 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+]
+
+[[package]]
+name = "typst-render"
+version = "0.15.1"
+dependencies = [
+ "bytemuck",
+ "comemo",
+ "hayro 0.7.0",
+ "image",
+ "libm",
+ "pixglyph",
+ "resvg 0.47.0",
+ "tiny-skia",
+ "ttf-parser",
+ "typst-assets 0.15.1 (git+https://github.com/typst/typst-assets?rev=94dcb99)",
+ "typst-layout 0.15.1",
+ "typst-library 0.15.1",
+ "typst-macros 0.15.1",
+ "typst-syntax 0.15.1",
+ "typst-timing 0.15.1",
+ "typst-utils 0.15.1",
 ]
 
 [[package]]
@@ -5419,24 +5978,24 @@ checksum = "de8a657a5fa5b9b7d3d458f482978674de910b54889d46f3bb55ca89f570f83e"
 dependencies = [
  "bytemuck",
  "comemo",
- "hayro",
+ "hayro 0.7.1",
  "image",
  "libm",
  "pixglyph",
  "resvg 0.47.0",
  "tiny-skia",
  "ttf-parser",
- "typst-assets",
- "typst-layout",
- "typst-library",
- "typst-macros",
- "typst-timing",
- "typst-utils",
+ "typst-assets 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-layout 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-library 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-macros 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-timing 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-utils 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
 ]
 
 [[package]]
 name = "typst-studio"
-version = "0.19.1"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "eframe",
@@ -5447,14 +6006,48 @@ dependencies = [
  "serde_json",
  "studio-build",
  "studio-ui",
- "typst",
- "typst-kit",
- "typst-layout",
- "typst-pdf",
- "typst-render",
- "typst-svg",
- "typst-syntax",
+ "typst 0.15.1",
+ "typst 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-kit 0.15.1",
+ "typst-kit 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-layout 0.15.1",
+ "typst-layout 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-pdf 0.15.1",
+ "typst-pdf 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-render 0.15.1",
+ "typst-render 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-svg 0.15.1",
+ "typst-svg 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-syntax 0.15.1",
+ "typst-syntax 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
  "wry",
+ "zip",
+]
+
+[[package]]
+name = "typst-svg"
+version = "0.15.1"
+dependencies = [
+ "base64 0.22.1",
+ "comemo",
+ "ecow",
+ "flate2",
+ "hayro 0.7.0",
+ "hayro-svg 0.7.0 (git+https://github.com/LaurenzV/hayro?rev=a728f7cb6826c1e167973b8fd71867ebb4cf39af)",
+ "image",
+ "indexmap",
+ "itoa",
+ "rustc-hash",
+ "ryu",
+ "ttf-parser",
+ "typst-assets 0.15.1 (git+https://github.com/typst/typst-assets?rev=94dcb99)",
+ "typst-layout 0.15.1",
+ "typst-library 0.15.1",
+ "typst-macros 0.15.1",
+ "typst-syntax 0.15.1",
+ "typst-timing 0.15.1",
+ "typst-utils 0.15.1",
+ "xmlwriter",
 ]
 
 [[package]]
@@ -5467,21 +6060,38 @@ dependencies = [
  "comemo",
  "ecow",
  "flate2",
- "hayro",
- "hayro-svg",
+ "hayro 0.7.1",
+ "hayro-svg 0.7.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "image",
  "indexmap",
  "itoa",
  "rustc-hash",
  "ryu",
  "ttf-parser",
- "typst-assets",
- "typst-layout",
- "typst-library",
- "typst-macros",
- "typst-timing",
- "typst-utils",
+ "typst-assets 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-layout 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-library 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-macros 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-timing 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-utils 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
  "xmlwriter",
+]
+
+[[package]]
+name = "typst-syntax"
+version = "0.15.1"
+dependencies = [
+ "ecow",
+ "rustc-hash",
+ "serde",
+ "toml 0.8.23",
+ "typst-timing 0.15.1",
+ "typst-utils 0.15.1",
+ "unicode-ident",
+ "unicode-math-class",
+ "unicode-script",
+ "unicode-segmentation",
+ "unscanny",
 ]
 
 [[package]]
@@ -5494,13 +6104,22 @@ dependencies = [
  "rustc-hash",
  "serde",
  "toml 0.8.23",
- "typst-timing",
- "typst-utils",
+ "typst-timing 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "typst-utils 0.15.1 (registry+https://github.com/rust-lang/crates.io-index)",
  "unicode-ident",
  "unicode-math-class",
  "unicode-script",
  "unicode-segmentation",
  "unscanny",
+]
+
+[[package]]
+name = "typst-timing"
+version = "0.15.1"
+dependencies = [
+ "parking_lot",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -5512,6 +6131,22 @@ dependencies = [
  "parking_lot",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "typst-utils"
+version = "0.15.1"
+dependencies = [
+ "libm",
+ "once_cell",
+ "portable-atomic",
+ "rayon",
+ "rustc-hash",
+ "semver",
+ "siphasher",
+ "smallvec",
+ "thin-vec",
+ "unicode-math-class",
 ]
 
 [[package]]
@@ -5828,6 +6463,22 @@ dependencies = [
 
 [[package]]
 name = "vello_common"
+version = "0.0.9"
+source = "git+https://github.com/linebender/vello?rev=dc23e93841d20060743e490ef49c1e0d0d22cf40#dc23e93841d20060743e490ef49c1e0d0d22cf40"
+dependencies = [
+ "bytemuck",
+ "fearless_simd 0.4.1",
+ "guillotiere",
+ "hashbrown",
+ "log",
+ "peniko",
+ "png",
+ "smallvec",
+ "thiserror 2.0.24",
+]
+
+[[package]]
+name = "vello_common"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6d9447018538224861c1bd825471dcc67ffa973c97de666bf6296b72dbb2f166"
@@ -5850,10 +6501,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6d8ded630e8316bb94a55881256506d1f3b9947b5f66db8a7d32ca7ba02decd0"
 dependencies = [
  "bytemuck",
- "glifo 0.1.1",
+ "glifo 0.1.1 (registry+https://github.com/rust-lang/crates.io-index)",
  "hashbrown",
  "png",
  "vello_common 0.0.8",
+]
+
+[[package]]
+name = "vello_cpu"
+version = "0.0.9"
+source = "git+https://github.com/linebender/vello?rev=dc23e93841d20060743e490ef49c1e0d0d22cf40#dc23e93841d20060743e490ef49c1e0d0d22cf40"
+dependencies = [
+ "bytemuck",
+ "glifo 0.1.1 (git+https://github.com/linebender/vello?rev=dc23e93841d20060743e490ef49c1e0d0d22cf40)",
+ "hashbrown",
+ "png",
+ "vello_common 0.0.9 (git+https://github.com/linebender/vello?rev=dc23e93841d20060743e490ef49c1e0d0d22cf40)",
 ]
 
 [[package]]
@@ -6210,7 +6873,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6737,6 +7400,11 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xmp-writer"
+version = "0.3.3"
+source = "git+https://github.com/LaurenzV/xmp-writer?rev=a7be4a596d1c43f032b27ca1ded958b33c8cc038#a7be4a596d1c43f032b27ca1ded958b33c8cc038"
+
+[[package]]
+name = "xmp-writer"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5a9ad9395d31fa8d98f36d24dd4385da5ddf54e17dfa2a1a95e3cc5036e9b9a2"
@@ -6969,6 +7637,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "zip"
+version = "2.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1dcb24d0152526ae49b9b96c1dcf71850ca1e0b882e4e28ed898a93c41334744"
+dependencies = [
+ "arbitrary",
+ "crc32fast",
+ "crossbeam-utils",
+ "flate2",
+ "indexmap",
+ "memchr",
+ "zopfli",
+]
+
+[[package]]
 name = "zlib-rs"
 version = "0.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6979,6 +7662,18 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zopfli"
+version = "0.8.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aaf7fc5d30c28483d93805c4a5e12b05bbb52407fa67c5f8bd552374cd01fb11"
+dependencies = [
+ "bumpalo",
+ "crc32fast",
+ "log",
+ "simd-adler32",
+]
 
 [[package]]
 name = "zune-core"

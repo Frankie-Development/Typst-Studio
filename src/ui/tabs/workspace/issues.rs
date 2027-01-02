@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 use crate::compiler::{DiagnosticSeverity, TypstDiagnostic};
 use crate::ui::{TypstStudioApp, WorkspaceMode};
 use eframe::egui;

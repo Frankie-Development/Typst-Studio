@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 use crate::compiler::universe::{
     spawn_fetch_universe_templates, spawn_fetch_universe_thumb, spawn_prepare_universe_project,
     universe_thumb_path, UniverseInitResult, UniverseTemplate,
@@ -32,6 +34,7 @@ enum ProjectCtxAction {
     Open,
     Rename,
     Duplicate,
+    Export,
     Delete,
 }
 
@@ -307,6 +310,15 @@ impl TypstStudioApp {
                 Some(Icon::Copy),
                 if is_es { "Duplicar" } else { "Duplicate" },
             ),
+            ContextMenuItem::action(
+                ProjectCtxAction::Export,
+                Some(Icon::Download),
+                if is_es {
+                    "Exportar proyecto..."
+                } else {
+                    "Export project..."
+                },
+            ),
             ContextMenuItem::Separator,
             ContextMenuItem::danger(
                 ProjectCtxAction::Delete,
@@ -343,6 +355,58 @@ impl TypstStudioApp {
                                 );
                             }
                             Err(e) => self.toast.show(e.to_string(), ToastKind::Error),
+                        }
+                    }
+                    ProjectCtxAction::Export => {
+                        let proj_name = self
+                            .account_index
+                            .projects
+                            .iter()
+                            .find(|p| p.id == pid)
+                            .map(|p| p.name.as_str())
+                            .unwrap_or("proyecto");
+                        let safe_name: String = proj_name
+                            .chars()
+                            .map(|c| match c {
+                                '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+                                _ => c,
+                            })
+                            .collect();
+                        let default_zip = format!(
+                            "{}.zip",
+                            if safe_name.trim().is_empty() {
+                                "proyecto"
+                            } else {
+                                safe_name.trim()
+                            }
+                        );
+                        if let Some(zip_dest) = rfd::FileDialog::new()
+                            .set_title(if is_es {
+                                "Exportar proyecto como .zip"
+                            } else {
+                                "Export project as .zip"
+                            })
+                            .set_file_name(&default_zip)
+                            .add_filter("ZIP", &["zip"])
+                            .save_file()
+                        {
+                            match self.store.export_project_to_zip(
+                                &self.active_account_id,
+                                &pid,
+                                &zip_dest,
+                            ) {
+                                Ok(out_zip) => {
+                                    self.toast.show(
+                                        if is_es {
+                                            format!("Proyecto exportado: {}", out_zip.display())
+                                        } else {
+                                            format!("Project exported: {}", out_zip.display())
+                                        },
+                                        ToastKind::Success,
+                                    );
+                                }
+                                Err(e) => self.toast.show(e.to_string(), ToastKind::Error),
+                            }
                         }
                     }
                     ProjectCtxAction::Delete => {
@@ -1029,7 +1093,7 @@ impl TypstStudioApp {
                             "projects_sort_select",
                             sort_val,
                             &sort_opts,
-                            116.0,
+                            114.0,
                             28.0,
                         ) {
                             self.projects_modal.sort = match chosen.as_str() {
@@ -1037,33 +1101,6 @@ impl TypstStudioApp {
                                 "created" => ProjectSort::Created,
                                 _ => ProjectSort::LastModified,
                             };
-                        }
-
-                        if icon_btn(
-                            ui,
-                            pal,
-                            Icon::List,
-                            if is_es { "Vista lista" } else { "List view" },
-                            !self.projects_modal.grid_view,
-                        )
-                        .clicked()
-                        {
-                            self.projects_modal.grid_view = false;
-                        }
-                        if icon_btn(
-                            ui,
-                            pal,
-                            Icon::LayoutGrid,
-                            if is_es {
-                                "Vista cuadrícula"
-                            } else {
-                                "Grid view"
-                            },
-                            self.projects_modal.grid_view,
-                        )
-                        .clicked()
-                        {
-                            self.projects_modal.grid_view = true;
                         }
 
                         if small_secondary_icon_btn(
@@ -1075,12 +1112,51 @@ impl TypstStudioApp {
                             } else {
                                 "New folder"
                             },
-                            118.0,
+                            114.0,
                             28.0,
                         ) {
                             self.projects_modal.creating_folder =
                                 !self.projects_modal.creating_folder;
                             self.projects_modal.new_folder_name.clear();
+                        }
+
+                        if small_secondary_icon_btn(
+                            ui,
+                            pal,
+                            Icon::FolderInput,
+                            if is_es { "Importar" } else { "Import" },
+                            92.0,
+                            28.0,
+                        ) && let Some(zip_file) = rfd::FileDialog::new()
+                            .set_title(if is_es {
+                                "Importar proyecto Typst (.zip)"
+                            } else {
+                                "Import Typst project (.zip)"
+                            })
+                            .add_filter("ZIP", &["zip"])
+                            .pick_file()
+                        {
+                            match self.store.import_project_from_zip(
+                                &self.active_account_id,
+                                self.projects_modal.current_folder_id.clone(),
+                                &zip_file,
+                            ) {
+                                Ok(proj) => {
+                                    self.reload_workspace_data();
+                                    self.open_project(&proj.id);
+                                    self.projects_modal.back_to_list();
+                                    close_modal = true;
+                                    self.toast.show(
+                                        if is_es {
+                                            format!("Proyecto importado: {}", proj.name)
+                                        } else {
+                                            format!("Project imported: {}", proj.name)
+                                        },
+                                        ToastKind::Success,
+                                    );
+                                }
+                                Err(e) => self.toast.show(e.to_string(), ToastKind::Error),
+                            }
                         }
                     });
                 });
@@ -1284,6 +1360,36 @@ impl TypstStudioApp {
                             nav_folder = Some(Some(f.id.clone()));
                         }
                     }
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        if icon_btn(
+                            ui,
+                            pal,
+                            Icon::List,
+                            if is_es { "Vista lista" } else { "List view" },
+                            !self.projects_modal.grid_view,
+                        )
+                        .clicked()
+                        {
+                            self.projects_modal.grid_view = false;
+                        }
+                        if icon_btn(
+                            ui,
+                            pal,
+                            Icon::LayoutGrid,
+                            if is_es {
+                                "Vista cuadrícula"
+                            } else {
+                                "Grid view"
+                            },
+                            self.projects_modal.grid_view,
+                        )
+                        .clicked()
+                        {
+                            self.projects_modal.grid_view = true;
+                        }
+                    });
                 });
                 if let Some(target) = nav_folder {
                     self.projects_modal.current_folder_id = target;

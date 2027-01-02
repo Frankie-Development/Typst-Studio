@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::image_fx::ImageFxCache;
 use super::universe::user_agent;
 use crate::models::ImageFxRule;

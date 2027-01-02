@@ -14,10 +14,11 @@
 [![Build](https://img.shields.io/github/actions/workflow/status/Frankie-Devs/Typst-Studio/release.yml?branch=main&style=for-the-badge&label=Release&labelColor=0d1117)](https://github.com/Frankie-Devs/Typst-Studio/actions/workflows/release.yml)
 [![Descargas](https://img.shields.io/github/downloads/Frankie-Devs/Typst-Studio/total?style=for-the-badge&label=Descargas&color=4F46E5&labelColor=0d1117)](https://github.com/Frankie-Devs/Typst-Studio/releases)
 [![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D6?style=for-the-badge&labelColor=0d1117)](https://github.com/Frankie-Devs/Typst-Studio/releases/latest)
+[![Licencia](https://img.shields.io/badge/Licencia-GPL--3.0-blue?style=for-the-badge&labelColor=0d1117)](LICENSE)
 
 <br/>
 
-[**Descarga**](#descarga) · [**Características**](#caracteristicas) · [**Compilación**](#compilacion) · [**Releases**](#releases)
+[**Características**](#caracteristicas) · [**Descarga**](#descarga) · [**Compilación**](#compilacion) · [**Releases**](#releases) · [**Licencia**](#licencia)
 
 <br/>
 
@@ -118,3 +119,15 @@ Este repositorio utiliza `.githooks/post-commit` (`core.hooksPath = .githooks`) 
 - **Pipeline resiliente de 4 etapas:** verificación de estado de GitHub Actions → `windows-latest` → `windows-2022` → respaldo en PC local (`[self-hosted, local-builder]`).
 - **Empaquetado Windows completo:** instaladores Inno Setup 7 (`x64`, `x86`, `arm64` y `universal`) + Portable Universal (`windows-portable.zip` con un solo `.exe`) + `SHA256SUMS.txt` consolidado.
 - **Cero tags huérfanos:** el commit `chore(release): vX.Y.Z [skip ci]`, el tag y la sincronización de `develop` solo se crean si la compilación y los checksums finalizan sin errores.
+
+---
+
+<div align="center">
+
+<h1><a id="licencia"></a>Licencia</h1>
+
+</div>
+
+Copyright © 2027 **Frankie Technologies**.
+
+Este proyecto se distribuye bajo la licencia **GNU General Public License v3.0 (GPL-3.0)**. Consulta el archivo [`LICENSE`](LICENSE) para los términos completos y [`NOTICE`](NOTICE) para las atribuciones de componentes de terceros (incluyendo Typst bajo Apache-2.0).

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::typst_highlight::{highlight_plain, highlight_typst, overlay_search_highlights};
 use crate::compiler::DiagnosticSeverity;
 use crate::ui::TypstStudioApp;
