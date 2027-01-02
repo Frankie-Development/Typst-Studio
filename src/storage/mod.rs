@@ -11,8 +11,12 @@ use crate::models::{
     ProjectSort, TemplateMeta,
 };
 use anyhow::{anyhow, bail, Context, Result};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -1002,6 +1006,207 @@ impl WorkspaceStore {
         Ok(dst)
     }
 
+    /// Exporta un proyecto completo (archivos + metadatos + historial de versiones si existe)
+    /// empaquetado como archivo `.zip`.
+    pub fn export_project_to_zip(
+        &self,
+        account_id: &str,
+        project_id: &str,
+        output_zip: &Path,
+    ) -> Result<PathBuf> {
+        let index = self.load_account_index(account_id);
+        let proj = index
+            .projects
+            .iter()
+            .find(|p| p.id == project_id)
+            .ok_or_else(|| anyhow!("Proyecto no encontrado."))?;
+
+        let src_files = self.project_files_dir(account_id, project_id);
+        if !src_files.is_dir() {
+            bail!("La carpeta de archivos del proyecto no existe.");
+        }
+
+        let target_path = if output_zip
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
+        {
+            output_zip.to_path_buf()
+        } else {
+            output_zip.with_extension("zip")
+        };
+
+        if let Some(parent) = target_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+
+        let file = std::fs::File::create(&target_path)
+            .with_context(|| format!("No se pudo crear '{}'", target_path.display()))?;
+        let mut zip = ZipWriter::new(file);
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+
+        // Metadatos del proyecto (nombre, archivo principal y efectos no destructivos)
+        let manifest = ExportedProjectManifest {
+            name: proj.name.clone(),
+            main_file: proj.main_file.clone(),
+            image_fx: proj.image_fx.clone(),
+        };
+        if let Ok(json) = serde_json::to_vec_pretty(&manifest) {
+            zip.start_file(".typst-project.json", opts)?;
+            zip.write_all(&json)?;
+        }
+
+        // Archivos del proyecto
+        add_dir_to_zip(&mut zip, &src_files, "", opts)?;
+
+        // Historial de versiones estilo Git si existe
+        let src_versions = self.project_versions_dir(account_id, project_id);
+        if src_versions.join("index.json").is_file() {
+            add_dir_to_zip(&mut zip, &src_versions, ".typst-versions", opts)?;
+        }
+
+        zip.finish()?;
+        Ok(target_path)
+    }
+
+    /// Importa un proyecto desde un archivo `.zip`, descomprimiéndolo de forma segura
+    /// (con protección contra Zip Slip) y restaurando sus metadatos y versiones si existen.
+    pub fn import_project_from_zip(
+        &self,
+        account_id: &str,
+        folder_id: Option<String>,
+        zip_path: &Path,
+    ) -> Result<ProjectMeta> {
+        if !zip_path.is_file() {
+            bail!("El archivo .zip seleccionado no existe.");
+        }
+
+        let mut index = self.load_account_index(account_id);
+        if let Some(ref fid) = folder_id
+            && !index.folders.iter().any(|f| &f.id == fid)
+        {
+            bail!("La carpeta destino no existe.");
+        }
+
+        let file = std::fs::File::open(zip_path)
+            .with_context(|| format!("No se pudo abrir '{}'", zip_path.display()))?;
+        let mut archive = ZipArchive::new(file)
+            .with_context(|| format!("El archivo '{}' no es un .zip válido.", zip_path.display()))?;
+
+        let staging_dir = std::env::temp_dir().join(format!(
+            "typst_studio_import_{}",
+            generate_id("zip")
+        ));
+        std::fs::create_dir_all(&staging_dir)?;
+
+        let extract_res: Result<()> = (|| {
+            for i in 0..archive.len() {
+                let mut entry = archive.by_index(i)?;
+                let Some(rel_path) = entry.enclosed_name() else {
+                    continue;
+                };
+                let out_path = staging_dir.join(rel_path);
+                if entry.is_dir() {
+                    std::fs::create_dir_all(&out_path)?;
+                } else {
+                    if let Some(parent) = out_path.parent() {
+                        std::fs::create_dir_all(parent)?;
+                    }
+                    let mut out_file = std::fs::File::create(&out_path)?;
+                    std::io::copy(&mut entry, &mut out_file)?;
+                }
+            }
+            Ok(())
+        })();
+
+        if let Err(err) = extract_res {
+            let _ = std::fs::remove_dir_all(&staging_dir);
+            return Err(err);
+        }
+
+        // Si el .zip contiene una sola carpeta raíz contenedora (ej. `MiProyecto/main.typ`),
+        // desempaquetar esa carpeta para que los archivos queden en la raíz del proyecto.
+        let mut content_root = staging_dir.clone();
+        if let Ok(entries) = std::fs::read_dir(&staging_dir) {
+            let items: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+            if items.len() == 1
+                && items[0].is_dir()
+                && items[0]
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n != ".typst-versions" && n != "__MACOSX")
+            {
+                content_root = items[0].clone();
+            }
+        }
+
+        let manifest_path = content_root.join(".typst-project.json");
+        let manifest: Option<ExportedProjectManifest> = if manifest_path.is_file() {
+            let parsed = std::fs::read_to_string(&manifest_path)
+                .ok()
+                .and_then(|raw| serde_json::from_str(&raw).ok());
+            let _ = std::fs::remove_file(&manifest_path);
+            parsed
+        } else {
+            None
+        };
+
+        let fallback_name = zip_path
+            .file_stem()
+            .and_then(|n| n.to_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("Proyecto importado")
+            .to_string();
+        let proj_name = manifest
+            .as_ref()
+            .map(|m| m.name.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(fallback_name);
+
+        let project_id = generate_id("prj");
+        let files_dir = self.project_files_dir(account_id, &project_id);
+        let copy_res = copy_dir_recursive(&content_root, &files_dir);
+        let _ = std::fs::remove_dir_all(&staging_dir);
+        copy_res?;
+
+        // Restaurar historial de versiones si el .zip incluía `.typst-versions/`
+        let imported_versions = files_dir.join(".typst-versions");
+        if imported_versions.join("index.json").is_file() {
+            let dst_versions = self.project_versions_dir(account_id, &project_id);
+            let _ = copy_dir_recursive(&imported_versions, &dst_versions);
+            let _ = std::fs::remove_dir_all(&imported_versions);
+        }
+
+        let manifest_main = manifest
+            .as_ref()
+            .map(|m| m.main_file.trim().to_string())
+            .filter(|m| !m.is_empty() && files_dir.join(m).is_file());
+        let main_file = manifest_main
+            .or_else(|| detect_main_typ(&files_dir))
+            .unwrap_or_else(|| "main.typ".to_string());
+        if !files_dir.join(&main_file).is_file() {
+            std::fs::write(files_dir.join(&main_file), "")?;
+        }
+
+        let image_fx = manifest.map(|m| m.image_fx).unwrap_or_default();
+        let now = now_unix();
+        let meta = ProjectMeta {
+            id: project_id,
+            name: proj_name,
+            folder_id,
+            main_file,
+            template_id: None,
+            image_fx,
+            created_unix: now,
+            updated_unix: now,
+        };
+        index.projects.insert(0, meta.clone());
+        self.save_account_index(account_id, &index)?;
+        Ok(meta)
+    }
+
     pub fn import_project_from_staged_dir(
         &self,
         account_id: &str,
@@ -1431,6 +1636,43 @@ pub fn resolve_safe_rel_path(base: &Path, rel: &str) -> Result<PathBuf> {
         out.push(part);
     }
     Ok(out)
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct ExportedProjectManifest {
+    name: String,
+    main_file: String,
+    #[serde(default)]
+    image_fx: BTreeMap<String, ImageFxRule>,
+}
+
+fn add_dir_to_zip<W: Write + std::io::Seek>(
+    zip: &mut ZipWriter<W>,
+    src_dir: &Path,
+    prefix: &str,
+    opts: SimpleFileOptions,
+) -> Result<()> {
+    for entry in std::fs::read_dir(src_dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        let zip_rel = if prefix.is_empty() {
+            name
+        } else {
+            format!("{prefix}/{name}")
+        };
+        let ty = entry.file_type()?;
+        if ty.is_dir() {
+            add_dir_to_zip(zip, &path, &zip_rel, opts)?;
+        } else if ty.is_file() {
+            zip.start_file(&zip_rel, opts)?;
+            let mut f = std::fs::File::open(&path)?;
+            let mut buf = Vec::new();
+            f.read_to_end(&mut buf)?;
+            zip.write_all(&buf)?;
+        }
+    }
+    Ok(())
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {

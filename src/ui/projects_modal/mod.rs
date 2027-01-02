@@ -358,25 +358,49 @@ impl TypstStudioApp {
                         }
                     }
                     ProjectCtxAction::Export => {
-                        if let Some(dest) = rfd::FileDialog::new()
-                            .set_title(if is_es {
-                                "Seleccionar carpeta donde exportar el proyecto"
-                            } else {
-                                "Select folder to export project"
+                        let proj_name = self
+                            .account_index
+                            .projects
+                            .iter()
+                            .find(|p| p.id == pid)
+                            .map(|p| p.name.as_str())
+                            .unwrap_or("proyecto");
+                        let safe_name: String = proj_name
+                            .chars()
+                            .map(|c| match c {
+                                '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+                                _ => c,
                             })
-                            .pick_folder()
+                            .collect();
+                        let default_zip = format!(
+                            "{}.zip",
+                            if safe_name.trim().is_empty() {
+                                "proyecto"
+                            } else {
+                                safe_name.trim()
+                            }
+                        );
+                        if let Some(zip_dest) = rfd::FileDialog::new()
+                            .set_title(if is_es {
+                                "Exportar proyecto como .zip"
+                            } else {
+                                "Export project as .zip"
+                            })
+                            .set_file_name(&default_zip)
+                            .add_filter("ZIP", &["zip"])
+                            .save_file()
                         {
-                            match self.store.export_project_to_dir(
+                            match self.store.export_project_to_zip(
                                 &self.active_account_id,
                                 &pid,
-                                &dest,
+                                &zip_dest,
                             ) {
-                                Ok(out_dir) => {
+                                Ok(out_zip) => {
                                     self.toast.show(
                                         if is_es {
-                                            format!("Proyecto exportado en: {}", out_dir.display())
+                                            format!("Proyecto exportado: {}", out_zip.display())
                                         } else {
-                                            format!("Project exported to: {}", out_dir.display())
+                                            format!("Project exported: {}", out_zip.display())
                                         },
                                         ToastKind::Success,
                                     );
@@ -1069,7 +1093,7 @@ impl TypstStudioApp {
                             "projects_sort_select",
                             sort_val,
                             &sort_opts,
-                            116.0,
+                            114.0,
                             28.0,
                         ) {
                             self.projects_modal.sort = match chosen.as_str() {
@@ -1077,33 +1101,6 @@ impl TypstStudioApp {
                                 "created" => ProjectSort::Created,
                                 _ => ProjectSort::LastModified,
                             };
-                        }
-
-                        if icon_btn(
-                            ui,
-                            pal,
-                            Icon::List,
-                            if is_es { "Vista lista" } else { "List view" },
-                            !self.projects_modal.grid_view,
-                        )
-                        .clicked()
-                        {
-                            self.projects_modal.grid_view = false;
-                        }
-                        if icon_btn(
-                            ui,
-                            pal,
-                            Icon::LayoutGrid,
-                            if is_es {
-                                "Vista cuadrícula"
-                            } else {
-                                "Grid view"
-                            },
-                            self.projects_modal.grid_view,
-                        )
-                        .clicked()
-                        {
-                            self.projects_modal.grid_view = true;
                         }
 
                         if small_secondary_icon_btn(
@@ -1115,7 +1112,7 @@ impl TypstStudioApp {
                             } else {
                                 "New folder"
                             },
-                            118.0,
+                            114.0,
                             28.0,
                         ) {
                             self.projects_modal.creating_folder =
@@ -1128,20 +1125,21 @@ impl TypstStudioApp {
                             pal,
                             Icon::FolderInput,
                             if is_es { "Importar" } else { "Import" },
-                            96.0,
+                            92.0,
                             28.0,
-                        ) && let Some(dir) = rfd::FileDialog::new()
+                        ) && let Some(zip_file) = rfd::FileDialog::new()
                             .set_title(if is_es {
-                                "Importar carpeta como proyecto Typst"
+                                "Importar proyecto Typst (.zip)"
                             } else {
-                                "Import folder as Typst project"
+                                "Import Typst project (.zip)"
                             })
-                            .pick_folder()
+                            .add_filter("ZIP", &["zip"])
+                            .pick_file()
                         {
-                            match self.store.import_project_from_dir(
+                            match self.store.import_project_from_zip(
                                 &self.active_account_id,
                                 self.projects_modal.current_folder_id.clone(),
-                                &dir,
+                                &zip_file,
                             ) {
                                 Ok(proj) => {
                                     self.reload_workspace_data();
@@ -1362,6 +1360,36 @@ impl TypstStudioApp {
                             nav_folder = Some(Some(f.id.clone()));
                         }
                     }
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        if icon_btn(
+                            ui,
+                            pal,
+                            Icon::List,
+                            if is_es { "Vista lista" } else { "List view" },
+                            !self.projects_modal.grid_view,
+                        )
+                        .clicked()
+                        {
+                            self.projects_modal.grid_view = false;
+                        }
+                        if icon_btn(
+                            ui,
+                            pal,
+                            Icon::LayoutGrid,
+                            if is_es {
+                                "Vista cuadrícula"
+                            } else {
+                                "Grid view"
+                            },
+                            self.projects_modal.grid_view,
+                        )
+                        .clicked()
+                        {
+                            self.projects_modal.grid_view = true;
+                        }
+                    });
                 });
                 if let Some(target) = nav_folder {
                     self.projects_modal.current_folder_id = target;
