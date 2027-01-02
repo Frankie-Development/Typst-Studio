@@ -2,9 +2,10 @@
 
 use super::{OptionsTab, TypstStudioApp};
 use eframe::egui;
-use egui::{Align, Layout, RichText};
+use egui::RichText;
 use studio_ui::{
-    options_section_header, render_appearance_section_localized, render_options_viewport, semibold,
+    options_section_header, render_appearance_section_localized, render_language_setting_row,
+    render_options_viewport, semibold,
     widgets::{accent_radio, paint_divider},
     Icon, OptionsTabItem, StudioLang, ThemePalette, UpdateInstallMode, STUDIO_UI_VERSION,
 };
@@ -50,38 +51,9 @@ impl TypstStudioApp {
                     ui.add_space(6.0);
                     paint_divider(ui, pal);
                     ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(if is_es { "Idioma:" } else { "Language:" })
-                                .size(12.5)
-                                .color(pal.on_surface_muted),
-                        );
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if accent_radio(
-                                ui,
-                                pal,
-                                self.config.lang == StudioLang::En,
-                                "English",
-                            )
-                            .clicked()
-                            {
-                                self.config.lang = StudioLang::En;
-                                self.config.save();
-                            }
-                            ui.add_space(8.0);
-                            if accent_radio(
-                                ui,
-                                pal,
-                                self.config.lang == StudioLang::Es,
-                                "Español",
-                            )
-                            .clicked()
-                            {
-                                self.config.lang = StudioLang::Es;
-                                self.config.save();
-                            }
-                        });
-                    });
+                    if render_language_setting_row(ui, pal, &mut self.config.lang) {
+                        self.config.save();
+                    }
                 }
                 OptionsTab::About => {
                     options_section_header(ui, pal, if is_es { "ACERCA DE" } else { "ABOUT" });
