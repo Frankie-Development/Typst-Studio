@@ -34,6 +34,7 @@ enum ProjectCtxAction {
     Open,
     Rename,
     Duplicate,
+    Export,
     Delete,
 }
 
@@ -309,6 +310,15 @@ impl TypstStudioApp {
                 Some(Icon::Copy),
                 if is_es { "Duplicar" } else { "Duplicate" },
             ),
+            ContextMenuItem::action(
+                ProjectCtxAction::Export,
+                Some(Icon::Download),
+                if is_es {
+                    "Exportar proyecto..."
+                } else {
+                    "Export project..."
+                },
+            ),
             ContextMenuItem::Separator,
             ContextMenuItem::danger(
                 ProjectCtxAction::Delete,
@@ -345,6 +355,34 @@ impl TypstStudioApp {
                                 );
                             }
                             Err(e) => self.toast.show(e.to_string(), ToastKind::Error),
+                        }
+                    }
+                    ProjectCtxAction::Export => {
+                        if let Some(dest) = rfd::FileDialog::new()
+                            .set_title(if is_es {
+                                "Seleccionar carpeta donde exportar el proyecto"
+                            } else {
+                                "Select folder to export project"
+                            })
+                            .pick_folder()
+                        {
+                            match self.store.export_project_to_dir(
+                                &self.active_account_id,
+                                &pid,
+                                &dest,
+                            ) {
+                                Ok(out_dir) => {
+                                    self.toast.show(
+                                        if is_es {
+                                            format!("Proyecto exportado en: {}", out_dir.display())
+                                        } else {
+                                            format!("Project exported to: {}", out_dir.display())
+                                        },
+                                        ToastKind::Success,
+                                    );
+                                }
+                                Err(e) => self.toast.show(e.to_string(), ToastKind::Error),
+                            }
                         }
                     }
                     ProjectCtxAction::Delete => {
@@ -1083,6 +1121,44 @@ impl TypstStudioApp {
                             self.projects_modal.creating_folder =
                                 !self.projects_modal.creating_folder;
                             self.projects_modal.new_folder_name.clear();
+                        }
+
+                        if small_secondary_icon_btn(
+                            ui,
+                            pal,
+                            Icon::FolderInput,
+                            if is_es { "Importar" } else { "Import" },
+                            96.0,
+                            28.0,
+                        ) && let Some(dir) = rfd::FileDialog::new()
+                            .set_title(if is_es {
+                                "Importar carpeta como proyecto Typst"
+                            } else {
+                                "Import folder as Typst project"
+                            })
+                            .pick_folder()
+                        {
+                            match self.store.import_project_from_dir(
+                                &self.active_account_id,
+                                self.projects_modal.current_folder_id.clone(),
+                                &dir,
+                            ) {
+                                Ok(proj) => {
+                                    self.reload_workspace_data();
+                                    self.open_project(&proj.id);
+                                    self.projects_modal.back_to_list();
+                                    close_modal = true;
+                                    self.toast.show(
+                                        if is_es {
+                                            format!("Proyecto importado: {}", proj.name)
+                                        } else {
+                                            format!("Project imported: {}", proj.name)
+                                        },
+                                        ToastKind::Success,
+                                    );
+                                }
+                                Err(e) => self.toast.show(e.to_string(), ToastKind::Error),
+                            }
                         }
                     });
                 });

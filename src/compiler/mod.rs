@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+pub mod fork_backend;
 pub mod image_fx;
 pub mod python_runner;
 pub mod universe;
 pub mod world;
 
+use crate::config::TypstEngine;
 use crate::models::ImageFxRule;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::thread;
 
 use egui::ColorImage;
@@ -60,6 +62,7 @@ pub struct OutlineItem {
 pub enum WorkerRequest {
     CompilePreview {
         seq: u64,
+        engine: TypstEngine,
         root_dir: PathBuf,
         main_file: String,
         overrides: HashMap<String, String>,
@@ -69,6 +72,7 @@ pub enum WorkerRequest {
         thumb_path: Option<PathBuf>,
     },
     Export {
+        engine: TypstEngine,
         root_dir: PathBuf,
         main_file: String,
         overrides: HashMap<String, String>,
@@ -127,17 +131,26 @@ impl TypstWorker {
             .name("typst-preview-worker".to_string())
             .spawn(move || {
                 let env = Arc::new(SharedCompilerEnv::build());
+                let fork_env: Arc<OnceLock<Arc<fork_backend::ForkCompilerEnv>>> =
+                    Arc::new(OnceLock::new());
 
                 // Hilo secundario independiente para miniaturas de plantillas y exportaciones,
                 // evitando que bloqueen nunca la compilación interactiva de la vista previa.
                 let bg_env = Arc::clone(&env);
+                let bg_fork_env = Arc::clone(&fork_env);
                 let bg_res_tx = res_tx.clone();
                 let bg_repaint_ctx = repaint_ctx.clone();
                 let _ = thread::Builder::new()
                     .name("typst-bg-worker".to_string())
                     .spawn(move || {
                         while let Ok(bg_req) = bg_rx.recv() {
-                            handle_request_safe(&bg_env, bg_req, &bg_res_tx, &bg_repaint_ctx);
+                            handle_request_safe(
+                                &bg_env,
+                                &bg_fork_env,
+                                bg_req,
+                                &bg_res_tx,
+                                &bg_repaint_ctx,
+                            );
                         }
                     });
 
@@ -150,7 +163,7 @@ impl TypstWorker {
                     while let Ok(next) = preview_rx.try_recv() {
                         req = next;
                     }
-                    handle_request_safe(&env, req, &res_tx, &repaint_ctx);
+                    handle_request_safe(&env, &fork_env, req, &res_tx, &repaint_ctx);
                 }
             })
             .expect("No se pudo iniciar el hilo del compilador Typst");
@@ -185,6 +198,7 @@ fn panic_payload_message(payload: &(dyn std::any::Any + Send)) -> String {
 
 fn handle_request_safe(
     env: &Arc<SharedCompilerEnv>,
+    fork_env: &Arc<OnceLock<Arc<fork_backend::ForkCompilerEnv>>>,
     req: WorkerRequest,
     res_tx: &Sender<WorkerResponse>,
     repaint_ctx: &egui::Context,
@@ -210,7 +224,7 @@ fn handle_request_safe(
     };
 
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        handle_request(env, req, res_tx, repaint_ctx);
+        handle_request(env, fork_env, req, res_tx, repaint_ctx);
     }));
 
     if let Err(payload) = result {
@@ -255,6 +269,7 @@ fn handle_request_safe(
 
 fn handle_request(
     env: &Arc<SharedCompilerEnv>,
+    fork_env: &Arc<OnceLock<Arc<fork_backend::ForkCompilerEnv>>>,
     req: WorkerRequest,
     res_tx: &Sender<WorkerResponse>,
     repaint_ctx: &egui::Context,
@@ -262,6 +277,7 @@ fn handle_request(
     match req {
         WorkerRequest::CompilePreview {
             seq,
+            engine,
             root_dir,
             main_file,
             overrides,
@@ -270,6 +286,23 @@ fn handle_request(
             need_raster_pages,
             thumb_path,
         } => {
+            if engine == TypstEngine::Fork {
+                let fenv = fork_env.get_or_init(|| Arc::new(fork_backend::ForkCompilerEnv::build()));
+                fork_backend::compile_preview_fork(
+                    fenv,
+                    seq,
+                    root_dir,
+                    main_file,
+                    overrides,
+                    image_fx,
+                    pixel_per_pt,
+                    need_raster_pages,
+                    thumb_path,
+                    res_tx,
+                    repaint_ctx,
+                );
+                return;
+            }
             let started = std::time::Instant::now();
             let world = match StudioWorld::new(
                 Arc::clone(env),
@@ -368,6 +401,7 @@ fn handle_request(
             repaint_ctx.request_repaint();
         }
         WorkerRequest::Export {
+            engine,
             root_dir,
             main_file,
             overrides,
@@ -376,16 +410,32 @@ fn handle_request(
             output_path,
             png_dpi,
         } => {
-            let result = run_export(
-                env,
-                root_dir,
-                &main_file,
-                overrides,
-                image_fx,
-                format,
-                &output_path,
-                png_dpi,
-            );
+            let result = match engine {
+                TypstEngine::Official => run_export(
+                    env,
+                    root_dir,
+                    &main_file,
+                    overrides,
+                    image_fx,
+                    format,
+                    &output_path,
+                    png_dpi,
+                ),
+                TypstEngine::Fork => {
+                    let fenv =
+                        fork_env.get_or_init(|| Arc::new(fork_backend::ForkCompilerEnv::build()));
+                    fork_backend::run_export_fork(
+                        fenv,
+                        root_dir,
+                        &main_file,
+                        overrides,
+                        image_fx,
+                        format,
+                        &output_path,
+                        png_dpi,
+                    )
+                }
+            };
             let (ok, message) = match result {
                 Ok(msg) => (true, msg),
                 Err(err) => (false, err),

@@ -49,7 +49,7 @@ impl WorkspaceStore {
     }
 
     pub fn default_location() -> Self {
-        Self::new(AppConfig::base_dir().join("workspace_data"))
+        Self::new(AppConfig::default_projects_dir())
     }
 
     pub fn root(&self) -> &Path {
@@ -914,6 +914,15 @@ impl WorkspaceStore {
         let files_dir = self.project_files_dir(account_id, &project_id);
         copy_dir_recursive(src_dir, &files_dir)?;
 
+        // Si la carpeta importada incluye historial exportado por Typst Studio (`.typst-versions/`),
+        // restaurarlo en `versions/` y removerlo de `files/` para no ensuciar el árbol editable.
+        let imported_versions = files_dir.join(".typst-versions");
+        if imported_versions.join("index.json").is_file() {
+            let dst_versions = self.project_versions_dir(account_id, &project_id);
+            let _ = copy_dir_recursive(&imported_versions, &dst_versions);
+            let _ = std::fs::remove_dir_all(&imported_versions);
+        }
+
         let main_file = detect_main_typ(&files_dir).unwrap_or_else(|| "main.typ".to_string());
         if !files_dir.join(&main_file).is_file() {
             std::fs::write(files_dir.join(&main_file), "")?;
@@ -933,6 +942,64 @@ impl WorkspaceStore {
         index.projects.insert(0, meta.clone());
         self.save_account_index(account_id, &index)?;
         Ok(meta)
+    }
+
+    /// Exporta un proyecto completo (archivos + historial de versiones si existe)
+    /// dentro de una subcarpeta limpia en `dest_parent_dir`.
+    pub fn export_project_to_dir(
+        &self,
+        account_id: &str,
+        project_id: &str,
+        dest_parent_dir: &Path,
+    ) -> Result<PathBuf> {
+        let index = self.load_account_index(account_id);
+        let proj = index
+            .projects
+            .iter()
+            .find(|p| p.id == project_id)
+            .ok_or_else(|| anyhow!("Proyecto no encontrado."))?;
+
+        let raw_safe: String = proj
+            .name
+            .chars()
+            .map(|c| match c {
+                '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+                _ => c,
+            })
+            .collect();
+        let base_name = raw_safe.trim();
+        let base_name = if base_name.is_empty() {
+            "proyecto"
+        } else {
+            base_name
+        };
+
+        let mut dst = dest_parent_dir.join(base_name);
+        if dst.exists() {
+            let mut n = 2usize;
+            loop {
+                let candidate = dest_parent_dir.join(format!("{base_name} ({n})"));
+                if !candidate.exists() {
+                    dst = candidate;
+                    break;
+                }
+                n += 1;
+            }
+        }
+
+        let src_files = self.project_files_dir(account_id, project_id);
+        if !src_files.is_dir() {
+            bail!("La carpeta de archivos del proyecto no existe.");
+        }
+        copy_dir_recursive(&src_files, &dst)?;
+
+        let src_versions = self.project_versions_dir(account_id, project_id);
+        if src_versions.join("index.json").is_file() {
+            let dst_versions = dst.join(".typst-versions");
+            copy_dir_recursive(&src_versions, &dst_versions)?;
+        }
+
+        Ok(dst)
     }
 
     pub fn import_project_from_staged_dir(
